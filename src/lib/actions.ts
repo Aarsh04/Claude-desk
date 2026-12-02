@@ -1,6 +1,8 @@
 import { buildMessages, buildSystem, describeError, generateTitle, streamReply } from "./claude";
 import { chatMessages, db, uid } from "./db";
 import { useSettings } from "./settings";
+import { folderRunner, localTools } from "./localTools";
+import { isTauri } from "./claude";
 import { useUI } from "./store";
 import type { Chat, Message, MessageAttachment } from "./types";
 
@@ -19,6 +21,7 @@ export async function createChat(opts: { projectId: string | null; folderId?: st
     effort: s.defaultEffort,
     webSearch: false,
     mcpServers: project?.mcpServers ?? [],
+    folder: project?.folder,
     createdAt: now,
     updatedAt: now,
   };
@@ -51,11 +54,16 @@ async function runTurn(chatId: string) {
       effort: chat.effort,
       webSearch: chat.webSearch,
       mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
+      local:
+        chat.folder && isTauri()
+          ? { tools: localTools(!!chat.allowEdits), run: folderRunner(chat.folder, !!chat.allowEdits) }
+          : undefined,
       system: buildSystem({
         globalInstructions: settings.globalInstructions,
         project,
         projectFiles: files,
         chatInstructions: chat.chatInstructions,
+        folder: chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined,
       }),
       messages: buildMessages(history, files),
       signal: abort.signal,
@@ -75,6 +83,7 @@ async function runTurn(chatId: string) {
       role: "assistant",
       text: result.text,
       blocks: result.blocks,
+      exchange: result.exchange.length > 1 ? result.exchange : undefined,
       thinking: result.thinking || undefined,
       model: result.model,
       usage: result.usage,

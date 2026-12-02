@@ -131,7 +131,7 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 /* Chat */
 .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.chat-title-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.chat-title-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 220px; }
 .chat-title { font-size: 15px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title-input { font-size: 15px; font-weight: 600; }
 .crumb { border: none; background: none; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; padding: 0; white-space: nowrap; }

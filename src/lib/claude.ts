@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { costOf, TITLE_MODEL } from "./models";
 import type { Effort, Message, MessageAttachment, Project, ProjectFile, Usage } from "./types";
+import { describeCall, validateInput, type ToolRunner } from "./localTools";
 
 type Block = Anthropic.Beta.BetaContentBlockParam;
 type MsgParam = Anthropic.Beta.BetaMessageParam;
@@ -37,6 +38,8 @@ export interface ContextInput {
   project?: Project | null;
   projectFiles?: ProjectFile[];
   chatInstructions?: string;
+  /** Linked folder, if Claude has file tools this chat. */
+  folder?: { path: string; allowEdits: boolean };
 }
 
 /** The system prompt: base + global + project instructions + chat instructions. */
@@ -56,6 +59,13 @@ export function buildSystem(ctx: ContextInput): Anthropic.Beta.BetaTextBlockPara
         `The project knowledge base (${files.map((f) => f.name).join(", ")}) is attached at the start of the conversation. Use it when relevant and cite file names.`,
       );
   }
+  if (ctx.folder)
+    parts.push(
+      `You can use file tools on the user's folder ${ctx.folder.path} (paths are relative to it). ` +
+        (ctx.folder.allowEdits
+          ? "You may edit files with write_file; say which files you changed."
+          : "Editing is off: you can read and search, not write."),
+    );
   if (ctx.chatInstructions?.trim()) parts.push(`<chat_instructions>\n${ctx.chatInstructions.trim()}\n</chat_instructions>`);
   // One cached block: stable across every turn of the chat.
   return [{ type: "text", text: parts.join("\n\n"), cache_control: { type: "ephemeral" } }];
@@ -97,6 +107,18 @@ function userBlocks(m: Message): Block[] {
 export function buildMessages(history: Message[], projectFiles: ProjectFile[] = []): MsgParam[] {
   const out: MsgParam[] = [];
   for (const m of history) {
+    if (m.role === "assistant" && m.exchange?.length) {
+      // A turn with local tool calls: replay assistant and tool-result messages in order.
+      for (const x of m.exchange) {
+        const prev = out[out.length - 1];
+        const content = [...(x.content as Block[])];
+        if (prev?.role === x.role) (prev.content as Block[]).push(...content);
+        else out.push({ role: x.role, content } as MsgParam);
+      }
+      // The turn must end on an assistant message for the next user turn to follow.
+      if (out[out.length - 1]?.role === "user") out.push({ role: "assistant", content: [{ type: "text", text: "(stopped)" }] });
+      continue;
+    }
     if (m.role === "assistant") {
       if (m.error && !m.blocks?.length && !m.text.trim()) continue;
       const content: Block[] = m.blocks?.length ? m.blocks : [{ type: "text", text: m.text || "(no reply)" }];
@@ -142,6 +164,8 @@ export interface StreamOptions {
   mcp?: { name: string; url: string; token?: string }[];
   system: Anthropic.Beta.BetaTextBlockParam[];
   messages: MsgParam[];
+  /** Client-side tools run on this computer (linked folder). */
+  local?: { tools: Anthropic.Beta.BetaTool[]; run: ToolRunner };
   signal?: AbortSignal;
   onText?: (fullText: string) => void;
   onThinking?: (fullThinking: string) => void;
@@ -150,6 +174,8 @@ export interface StreamOptions {
 
 export interface StreamResult {
   blocks: Block[];
+  /** The full turn as API messages (assistant, tool results, assistant…), for replay. */
+  exchange: MsgParam[];
   text: string;
   thinking: string;
   usage: Usage;
@@ -169,6 +195,7 @@ export function toolCalls(blocks: Block[] | undefined): string[] {
   const out: string[] = [];
   for (const b of (blocks ?? []) as Array<{ type: string; name?: string; server_name?: string; input?: { query?: string } }>) {
     if (b.type === "mcp_tool_use") out.push(`${b.server_name}: ${b.name}`);
+    else if (b.type === "tool_use") out.push(describeCall(b.name ?? "tool", (b.input ?? {}) as Record<string, unknown>));
     else if (b.type === "server_tool_use") out.push(b.name === "web_search" && b.input?.query ? `search: ${b.input.query}` : b.name ?? "tool");
   }
   return out;
@@ -192,6 +219,7 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
     url: m.url,
     ...(m.token ? { authorization_token: m.token } : {}),
   }));
+  for (const t of o.local?.tools ?? []) tools.push(t as Anthropic.Beta.BetaToolUnion);
   for (const m of mcp) tools.push({ type: "mcp_toolset", mcp_server_name: m.name } as Anthropic.Beta.BetaToolUnion);
   const betas: Anthropic.Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01"];
   if (mcp.length) betas.push("mcp-client-2025-11-20");
@@ -205,7 +233,9 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
   let servedBy = o.model;
 
   // Server tools (web search) can pause a long turn; continue it up to a few times.
-  for (let round = 0; round < 6; round++) {
+  const exchange: MsgParam[] = [];
+  // Rounds: server tools can pause a turn, and local tools need a result sent back.
+  for (let round = 0; round < 40; round++) {
     const stream = client.beta.messages.stream(
       {
         model: o.model,
@@ -230,7 +260,14 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
         if (t === "server_tool_use") o.onStatus?.("Searching the web…");
         else if (t === "mcp_tool_use") o.onStatus?.(`Using ${blk.server_name ?? "tool"}: ${blk.name ?? ""}…`);
         else if (t === "thinking") o.onStatus?.("Thinking…");
-        else if (t === "text") o.onStatus?.("");
+        else if (t === "tool_use") o.onStatus?.(`Using ${blk.name ?? "tool"}…`);
+        else if (t === "text") {
+          o.onStatus?.("");
+          if (text && !text.endsWith("\n\n")) {
+            text += "\n\n";
+            o.onText?.(text);
+          }
+        }
       } else if (ev.type === "content_block_delta") {
         if (ev.delta.type === "text_delta") {
           text += ev.delta.text;
@@ -250,9 +287,39 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
     stopReason = final.stop_reason;
     const params = toParams(final.content);
     allBlocks.push(...params);
-
-    if (stopReason !== "pause_turn") break;
+    exchange.push({ role: "assistant", content: params });
     messages = [...messages, { role: "assistant", content: params }];
+
+    if (stopReason === "pause_turn") continue;
+    if (stopReason !== "tool_use" || !o.local) break;
+
+    // Run every local tool call from this response, then send all results in one user message.
+    const calls = final.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+    if (!calls.length) break;
+    const results: Block[] = [];
+    for (const call of calls) {
+      const input = call.input as Record<string, unknown>;
+      const invalid = validateInput(call.name, input);
+      let content: string;
+      let isError = false;
+      if (invalid) {
+        content = `Invalid input: ${invalid}. Please retry with complete arguments.`;
+        isError = true;
+      } else {
+        o.onStatus?.(`${describeCall(call.name, input)}…`);
+        try {
+          content = await o.local.run(call.name, input);
+        } catch (e) {
+          content = e instanceof Error ? e.message : String(e);
+          isError = true;
+        }
+      }
+      results.push({ type: "tool_result", tool_use_id: call.id, content: content.slice(0, 200_000), ...(isError ? { is_error: true } : {}) });
+    }
+    const toolMsg: MsgParam = { role: "user", content: results };
+    exchange.push(toolMsg);
+    messages = [...messages, toolMsg];
+    if (o.signal?.aborted) break;
   }
 
   const sources: { url: string; title: string }[] = [];
@@ -266,6 +333,7 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
 
   return {
     blocks: allBlocks,
+    exchange,
     text,
     thinking,
     usage,

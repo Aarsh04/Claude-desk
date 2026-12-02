@@ -5,6 +5,8 @@ import { estimateTokens, formatBytes, readFile } from "../lib/files";
 import { formatCost, formatTokens, MODELS } from "../lib/models";
 import { useUI } from "../lib/store";
 import { useSettings } from "../lib/settings";
+import { isTauri } from "../lib/claude";
+import { pickFolder } from "../lib/folders";
 import type { Project } from "../lib/types";
 import { PROJECT_COLORS, useConfirm } from "./ui";
 
@@ -91,6 +93,30 @@ export function ProjectPanel({ projectId }: { projectId: string }) {
             </option>
           ))}
         </select>
+
+        <label className="field-label">
+          Linked folder <span className="muted small">new chats can read files here</span>
+        </label>
+        <div className="row-btns">
+          <span className="truncate grow small" title={project.folder}>
+            {project.folder ?? <span className="muted">None</span>}
+          </span>
+          <button
+            className="btn small"
+            onClick={async () => {
+              if (!isTauri()) return useUI.getState().notify("Folder access works in the desktop app.");
+              const f = await pickFolder();
+              if (f) db.projects.update(projectId, { folder: f });
+            }}
+          >
+            {project.folder ? "Change" : "Choose…"}
+          </button>
+          {project.folder && (
+            <button className="btn small" onClick={() => db.projects.update(projectId, { folder: undefined })}>
+              Unlink
+            </button>
+          )}
+        </div>
 
         {mcpAll.length > 0 && (
           <>

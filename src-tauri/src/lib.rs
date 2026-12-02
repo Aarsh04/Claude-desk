@@ -1,3 +1,5 @@
+mod fs_tools;
+
 use std::fs;
 
 /// Write a text file chosen by the user in the native save dialog (chat exports, backups).
@@ -43,7 +45,15 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![write_text_file, get_api_key, set_api_key])
+        .invoke_handler(tauri::generate_handler![
+            write_text_file,
+            get_api_key,
+            set_api_key,
+            fs_tools::fs_list,
+            fs_tools::fs_read,
+            fs_tools::fs_search,
+            fs_tools::fs_write
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");
 }

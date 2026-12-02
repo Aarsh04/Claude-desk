@@ -11,6 +11,8 @@ export interface Project {
   color: string;
   /** Default model for new chats in this project (falls back to global default). */
   defaultModel?: string;
+  /** Folder linked to new chats in this project. */
+  folder?: string;
   /** MCP servers switched on for new chats in this project. */
   mcpServers?: string[];
   archived?: boolean;
@@ -58,6 +60,9 @@ export interface Chat {
   model: string;
   effort: Effort;
   webSearch: boolean;
+  /** A folder on this computer Claude can read (and edit, if allowed). */
+  folder?: string;
+  allowEdits?: boolean;
   /** Ids of MCP servers (from Settings) this chat may use. */
   mcpServers?: string[];
   /** Extra per-chat instructions appended after the project instructions. */
@@ -97,6 +102,8 @@ export interface Message {
    * Replayed unchanged on later turns so thinking blocks and server tool results stay valid.
    */
   blocks?: Anthropic.Beta.BetaContentBlockParam[];
+  /** For turns that used local tools: the assistant / tool-result messages in order. */
+  exchange?: Anthropic.Beta.BetaMessageParam[];
   /** Summarized thinking, for display only. */
   thinking?: string;
   model?: string;

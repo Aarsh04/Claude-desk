@@ -63,3 +63,54 @@ describe("streamReply", () => {
     expect(toolCalls(r.blocks)).toEqual(["github: search_issues"]);
   });
 });
+
+describe("local tools", () => {
+  it("runs tool calls, sends all results in one message, and records the exchange", async () => {
+    const bodies: any[] = [];
+    const responses = [
+      reply("tool_use", [
+        { type: "tool_use", id: "a", name: "read_file", input: { path: "README.md" } },
+        { type: "tool_use", id: "b", name: "read_file", input: {} },
+      ]),
+      reply("end_turn", [{ type: "text", text: "" }], "It's a README."),
+    ];
+    vi.stubGlobal("fetch", async (_u: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(responses.shift(), { status: 200, headers: { "content-type": "text/event-stream" } });
+    });
+    const ran: string[] = [];
+    const r = await streamReply({
+      apiKey: "k", model: "claude-opus-5-5", effort: "low", webSearch: false,
+      system: [{ type: "text", text: "s" }],
+      messages: [{ role: "user", content: "what is this repo?" }],
+      local: {
+        tools: [{ name: "read_file", input_schema: { type: "object", properties: {} } }],
+        run: async (name, input) => (ran.push(`${name}:${input.path}`), "# Hello"),
+      },
+    });
+    expect(ran).toEqual(["read_file:README.md"]); // invalid input never runs
+    const toolMsg = bodies[1].messages.at(-1);
+    expect(toolMsg.role).toBe("user");
+    expect(toolMsg.content).toEqual([
+      { type: "tool_result", tool_use_id: "a", content: "# Hello" },
+      expect.objectContaining({ tool_use_id: "b", is_error: true }),
+    ]);
+    expect(r.exchange.map((m) => m.role)).toEqual(["assistant", "user", "assistant"]);
+    expect(toolCalls(r.blocks)).toEqual(["Reading README.md", "Reading /"]);
+  });
+
+  it("replays a stored tool exchange in order", async () => {
+    const { buildMessages } = await import("../src/lib/claude");
+    const exchange = [
+      { role: "assistant", content: [{ type: "tool_use", id: "a", name: "read_file", input: { path: "x" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "data" }] },
+      { role: "assistant", content: [{ type: "text", text: "done" }] },
+    ] as any;
+    const out = buildMessages([
+      { id: "1", chatId: "c", role: "user", text: "go", createdAt: 1 },
+      { id: "2", chatId: "c", role: "assistant", text: "done", exchange, createdAt: 2 },
+      { id: "3", chatId: "c", role: "user", text: "next", createdAt: 3 },
+    ]);
+    expect(out.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
+  });
+});

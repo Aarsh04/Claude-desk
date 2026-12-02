@@ -6,7 +6,8 @@ import { chatToMarkdown, saveText, slugify } from "../lib/exporter";
 import { EFFORTS, formatCost, formatTokens, MODELS, modelInfo } from "../lib/models";
 import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
-import { toolCalls } from "../lib/claude";
+import { isTauri, toolCalls } from "../lib/claude";
+import { pickFolder, folderName } from "../lib/folders";
 import type { Chat, Effort, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
@@ -139,6 +140,31 @@ export function ChatView({ chat }: { chat: Chat }) {
             title="Let Claude search the web"
           >
             🌐 Web
+          </button>
+          <button
+            className={`toggle ${chat.folder ? "on" : ""}`}
+            title={chat.folder ? `Claude can read ${chat.folder}${chat.allowEdits ? " and edit files in it" : ""}` : "Let Claude read files in a folder on this computer"}
+            onClick={async (e) => {
+              if (!isTauri()) return ui().notify("Folder access works in the desktop app.");
+              if (!chat.folder) {
+                const f = await pickFolder();
+                if (f) update({ folder: f });
+                return;
+              }
+              menu.open(e, [
+                { label: chat.allowEdits ? "✓ Allow edits" : "   Allow edits", onClick: () => update({ allowEdits: !chat.allowEdits }) },
+                {
+                  label: "Change folder…",
+                  onClick: async () => {
+                    const f = await pickFolder();
+                    if (f) update({ folder: f });
+                  },
+                },
+                { label: "Unlink folder", danger: true, onClick: () => update({ folder: undefined, allowEdits: false }) },
+              ]);
+            }}
+          >
+            📂 {chat.folder ? `${folderName(chat.folder)}${chat.allowEdits ? " ✎" : ""}` : "Folder"}
           </button>
           <button
             className={`toggle ${mcpOn.length ? "on" : ""}`}
