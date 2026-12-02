@@ -6,6 +6,7 @@ import {
   extractBlocks,
   isPush,
   overBudget,
+  parseAsks,
   parseContinues,
   parseSpawns,
   plannerHandoff,
@@ -79,6 +80,12 @@ describe("directives", () => {
     expect(extractBlocks(`${fence}to-orchestrator\na\n${fence} ${fence}to-orchestrator\nb\n${fence}`, "to-orchestrator")).toEqual(["a", "b"]);
   });
 
+  it("parses the planner's questions for workers", () => {
+    expect(parseAsks(`Checking with fix-login.\n${fence}ask-worker\n{"name":"Fix Login","question":"Where is the timeout set?"}\n${fence}`)).toEqual([
+      { name: "fix-login", question: "Where is the timeout set?" },
+    ]);
+  });
+
   it("names workers safely and uniquely", () => {
     expect(workerName("  Fix: the LOGIN/bug ")).toBe("fix-the-login-bug");
     expect(uniqueName("a", ["a", "a-2"])).toBe("a-3");
@@ -112,7 +119,7 @@ describe("planner fast path", () => {
       readOnlyGit: true,
     });
     const tools = p.args[p.args.indexOf("--tools") + 1].split(",");
-    expect(tools).toEqual(expect.arrayContaining(["Read", "Glob", "Grep", "Bash"]));
+    expect(tools).toEqual(expect.arrayContaining(["Read", "Glob", "Grep", "Bash", "Agent"]));
     expect(tools).not.toContain("Edit");
     const allowed = p.args[p.args.indexOf("--allowedTools") + 1];
     expect(allowed).toContain("Bash(git log:*)");

@@ -169,7 +169,9 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
   const allowed: string[] = t.webSearch ? ["WebSearch", "WebFetch"] : [];
   if (t.folder && t.readOnlyGit) {
     tools.add("Bash");
-    allowed.push(...READ_ONLY_GIT);
+    // Lookups go to a subagent so file contents stay out of the planner's own context.
+    tools.add("Agent");
+    allowed.push(...READ_ONLY_GIT, "Agent");
   }
   const mcp = ccMcpConfig(t.mcp ?? []);
   const mcpNames = Object.keys(mcp.mcpServers);

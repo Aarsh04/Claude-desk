@@ -4,6 +4,7 @@ import { DEFAULT_POLICY, MAX_WORKERS, defaultOrchestra, type OrchestraConfig } f
 import {
   clearFinished,
   continueWorker,
+  handoffOrchestrator,
   saveConfig,
   spentToday,
   startProjectMode,
@@ -36,6 +37,7 @@ export function OrchestraPanel({ project }: { project: Project }) {
   const workers = useOrchestra((s) => s.workers[project.id]) ?? [];
   const busy = useOrchestra((s) => !!s.busy[project.id]);
   const status = useOrchestra((s) => s.status[project.id]);
+  const orchCtx = useOrchestra((s) => s.orchContext?.[project.id] ?? 0);
   const spent = useOrchestra(() => spentToday(project.id));
   const backend = useSettings((s) => s.backend);
   const [showPolicy, setShowPolicy] = useState(false);
@@ -110,6 +112,20 @@ export function OrchestraPanel({ project }: { project: Project }) {
         {status || (cfg.orchestratorSessionId ? "Orchestrator idle" : "Orchestrator starts on the planner's first hand-off")} · {running}/{cfg.maxWorkers} workers running
         {queued ? `, ${queued} queued` : ""} · ${spent.toFixed(2)} today{cfg.dailyBudgetUsd ? ` of $${cfg.dailyBudgetUsd.toFixed(2)}` : ""}
       </div>
+
+      {cfg.orchestratorSessionId && orchCtx > 0 && (
+        <div className={`small ${orchCtx > 150_000 ? "warn-text" : "muted"}`} style={{ marginTop: 4 }}>
+          Orchestrator context: {Math.round(orchCtx / 1000)}k tokens{orchCtx > 150_000 ? ". Getting long." : ""}{" "}
+          <button
+            className="link-btn small"
+            disabled={busy}
+            title="It writes everything to orchestra/state.md, then the next hand-off starts a fresh session that reads it"
+            onClick={() => handoffOrchestrator(project.id).catch((e) => notify(String(e)))}
+          >
+            Hand off to a fresh session
+          </button>
+        </div>
+      )}
 
       {workers.length > 0 && (
         <div className="orch-workers">

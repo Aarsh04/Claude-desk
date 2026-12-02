@@ -209,6 +209,10 @@ export interface WorkerState {
   lastText?: string;
   /** Follow-up queued for a worker that is still running. */
   followUp?: string;
+  /** The worker's last full report (findings with file:line), for the planner. */
+  report?: string;
+  /** Questions from the planner waiting for this worker to be free. */
+  asks?: string[];
 }
 
 /** Workers to start now: queued ones, oldest first, up to the cap. Pure. */
@@ -270,6 +274,8 @@ The code orchestrator keeps this file current. The planner and you can read it a
 | Worker | Task | Status | Branch / PR |
 | --- | --- | --- | --- |
 
+## Findings
+
 ## Decisions
 
 ## Open questions for the planner
@@ -287,8 +293,22 @@ You talk with the user, plan the work, remember decisions, and keep the big pict
 Answer directly, without the orchestrator, whenever you can. You have read-only access to the repo
 (Read, Grep, Glob, git log/diff/show/status/blame). Questions like "what's the padding on snippet A", "where is X
 defined", "what changed on branch Y" or "how are the workers doing" are yours: look it up and answer in one reply.
-Live worker status is in <orchestra_status> below, and the orchestrator's notes are in orchestra/state.md.
-You cannot edit files or run anything else.
+Keep your own context small: for any lookup that means reading or searching code, use the Agent tool with the
+Explore subagent and ask it for just the answer with file:line references (e.g. "padding of snippet A: 12dp,
+app/ui/SnippetA.kt:48"), never whole files. Only Read a file yourself when it is short and you need it.
+Live worker status is in <orchestra_status> below: each worker's worktree folder, the files it has changed
+(committed and uncommitted) and its last report. Worktrees live under .claude/worktrees/<name> inside the repo,
+so you can Read and Grep a worker's work in progress there, not just the main checkout. The orchestrator's
+findings (with file:line) are in orchestra/state.md. You cannot edit files or run anything else.
+
+If you can't answer confidently from the repo, the worktrees, the status and state.md, ask the worker that did the
+work instead of guessing. Tell the user you're checking with it, and end your reply with:
+
+\`\`\`ask-worker
+{"name": "worker-name", "question": "Exactly what you need to know"}
+\`\`\`
+
+Its answer comes back as a message starting with "[Worker <name> answered]".
 
 Hand work to the orchestrator only when code must change or something must run (builds, tests, emulators, pushes).
 To do that, end your reply with one fenced block; the app sends it on:
@@ -319,7 +339,9 @@ write product code yourself: you split the work, start Claude Code workers, chec
 - Send a follow-up to an existing worker: \`\`\`desk-continue
   {"name": "short-kebab-name", "message": "..."}\`\`\`
 - When a worker finishes, the app sends you its final report. Check it (git log, diffs, tests) before calling it done.
-- Keep orchestra/state.md current (goal, workers, decisions, open questions, log). It is the only file you edit.
+- Keep orchestra/state.md current (goal, workers, decisions, open questions, log). Under "Findings", record what
+  workers learned with file:line references (e.g. "Snippet A padding is 12dp: app/ui/SnippetA.kt:48"), not just
+  task status, so the planner can answer questions without a round trip. It is the only file you edit.
 - Never ask the user anything directly. Put questions under "Questions for the planner" at the end of your reply.
 - Workers commit freely on their own branch. Every push waits for the user's review in Claude Desk; when the
   push is approved they open the PR with gh pr create. Force pushes, pushes to main and
@@ -344,5 +366,18 @@ A code orchestrator gave you one task. You are in your own git worktree, so othe
 - Don't ask the user questions. If you are stuck on a decision, stop and explain it in your final report.
 - Shared devices (emulators, proxies): \`python3 ${o.deskLock} claim <resource> "${o.name}"\` before use (exit 1 means
   someone else has it: wait or pick another), and \`python3 ${o.deskLock} release <resource>\` when done.
-- End with a short report: what changed, branch and PR, test results, anything left open.`;
+- End with a short report: what changed, branch and PR, test results, anything left open, and the key findings
+  with file:line references (where things are defined, values you found, causes of bugs).`;
+}
+
+export interface AskRequest {
+  name: string;
+  question: string;
+}
+
+/** Questions the planner wants a worker to answer (```ask-worker``` blocks). Pure. */
+export function parseAsks(text: string): AskRequest[] {
+  return parseJsonBlocks(extractBlocks(text, "ask-worker"), (v) =>
+    typeof v.name === "string" && typeof v.question === "string" && v.question.trim() ? { name: workerName(v.name), question: v.question.trim() } : null,
+  );
 }

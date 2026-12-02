@@ -5,7 +5,7 @@ import { folderRunner, localTools } from "./localTools";
 import { isTauri, type StreamResult } from "./claude";
 import { ccComplete, ccStreamReply, planCcTurn, type CcPlan, type CcResult } from "./ccBackend";
 import { TITLE_MODEL } from "./models";
-import { plannerHandoff } from "./orchestra";
+import { parseAsks, plannerHandoff } from "./orchestra";
 
 /** True when chats should go through the local Claude Code CLI. */
 export function usingClaudeCode() {
@@ -84,8 +84,8 @@ async function runTurnInner(chatId: string) {
         folder,
       });
     if (planner && chat.projectId) {
-      const { orchestraStatus } = await import("./orchestraRun");
-      system[0].text += `\n\n${orchestraStatus(chat.projectId)}`;
+      const { orchestraStatusWithChanges } = await import("./orchestraRun");
+      system[0].text += `\n\n${await orchestraStatusWithChanges(chat.projectId)}`;
     }
     let plan: CcPlan | undefined;
     const callbacks = {
@@ -179,6 +179,8 @@ async function runTurnInner(chatId: string) {
       const handoff = plannerHandoff(result.text);
       const pid = chat.projectId;
       if (handoff) void import("./orchestraRun").then((m) => m.tellOrchestrator(pid, handoff));
+      const asks = parseAsks(result.text);
+      if (asks.length) void import("./orchestraRun").then((m) => asks.forEach((a) => m.askWorker(pid, a.name, a.question)));
     }
 
     const isFirstReply = history.filter((m) => m.role === "assistant").length === 0;
@@ -340,6 +342,11 @@ export async function handoff(chatId: string): Promise<string | null> {
       costUsd: result.costUsd,
       createdAt: now,
     });
+    // A planner hand-off: the new chat becomes the project's planner.
+    if (chat.orchestraRole === "planner" && project?.orchestra?.plannerChatId === chatId) {
+      await db.chats.update(newId, { cc: undefined, pinned: true });
+      await db.projects.update(project.id, { orchestra: { ...project.orchestra, plannerChatId: newId } });
+    }
     return newId;
   } catch (e) {
     useUI.getState().notify(describeError(e));

@@ -53,6 +53,8 @@ interface OrchState {
   /** API-equivalent spend per project per day: `${projectId}|${day}` → USD. */
   spend: Record<string, number>;
   status: Record<string, string>;
+  /** The orchestrator session's context size after its last turn (tokens). */
+  orchContext: Record<string, number>;
   set: (fn: (s: OrchState) => Partial<OrchState>) => void;
 }
 
@@ -76,6 +78,7 @@ export const useOrchestra = create<OrchState>((set) => ({
   inbox: {},
   approvals: [],
   status: {},
+  orchContext: {},
   set: (fn) => set(fn),
 }));
 
@@ -204,7 +207,7 @@ function budgetBlock(projectId: string, cfg: OrchestraConfig): string | null {
 const hops: Record<string, number[]> = {};
 const HOP_LIMIT = 30;
 
-async function toPlanner(project: Project, text: string) {
+async function toPlanner(project: Project, text: string, _label?: string) {
   const cfg = project.orchestra;
   if (!cfg?.plannerChatId) return;
   const msg = `[Code orchestrator]\n${text}`;
@@ -248,7 +251,7 @@ export async function tellOrchestrator(projectId: string, message: string) {
     const p = await writePolicyFiles(project);
     const first = !cfg.orchestratorSessionId;
     const prompt = first
-      ? `${message}\n\n(If ${STATE_FILE} doesn't exist yet, create it from this template first:)\n\n${stateTemplate(project.name)}`
+      ? `(You're a fresh orchestrator session. If ${STATE_FILE} exists, read it first: it holds the goal, workers, findings and decisions so far. If it doesn't exist, create it from this template:)\n\n${stateTemplate(project.name)}\n\n---\n\n${message}`
       : message;
     const extra = first
       ? ["--name", `${project.name} · orchestrator`, "--append-system-prompt", orchestratorPrompt({ projectName: project.name, maxWorkers: cfg.maxWorkers, deskLock: p.deskLock })]
@@ -263,6 +266,7 @@ export async function tellOrchestrator(projectId: string, message: string) {
     });
     addSpend(projectId, r.equivalentCostUsd);
     if (r.sessionId && r.sessionId !== cfg.orchestratorSessionId) await saveConfig(projectId, { orchestratorSessionId: r.sessionId });
+    void refreshOrchContext(projectId, r.sessionId);
     for (const s of parseSpawns(r.text)) queueWorker(projectId, s.name, s.task);
     for (const c of parseContinues(r.text)) continueWorker(projectId, c.name, c.message);
     const report = stripBlocks(r.text, ["desk-spawn", "desk-continue"]);
@@ -310,7 +314,7 @@ export function continueWorker(projectId: string, name: string, message: string)
   void runWorker(projectId, name, message, true);
 }
 
-async function runWorker(projectId: string, name: string, prompt: string, resume: boolean) {
+async function runWorker(projectId: string, name: string, prompt: string, resume: boolean, mode: "work" | "ask" = "work") {
   const got = await getConfig(projectId);
   if (!got?.project.folder) return patchWorker(projectId, name, { status: "failed", lastText: "No linked repo folder." });
   const { project, cfg } = got;
@@ -346,6 +350,7 @@ async function runWorker(projectId: string, name: string, prompt: string, resume
       cwd: w.cwd ?? `${repo.replace(/\/+$/, "")}/.claude/worktrees/${name}`,
       costUsd: w.costUsd + r.equivalentCostUsd,
       lastText: report.slice(0, 400),
+      ...(mode === "ask" ? {} : { report: report.slice(0, 4000) }),
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -354,22 +359,54 @@ async function runWorker(projectId: string, name: string, prompt: string, resume
   } finally {
     controllers.delete(wkey(projectId, name));
   }
-  const follow = (useOrchestra.getState().workers[projectId] ?? []).find((x) => x.name === name)?.followUp;
-  patchWorker(projectId, name, { ...outcome, endedAt: Date.now(), followUp: undefined });
+  const cur = (useOrchestra.getState().workers[projectId] ?? []).find((x) => x.name === name);
+  const follow = cur?.followUp;
+  const asks = cur?.asks ?? [];
+  patchWorker(projectId, name, { ...outcome, endedAt: Date.now(), followUp: undefined, asks: undefined });
   pump(projectId);
-  if (follow && outcome.status === "done") return continueWorker(projectId, name, follow);
-  if (outcome.status !== "stopped")
+  if (mode === "ask") {
+    // The planner asked; the answer goes back to the planner (and the orchestrator hears about it next turn).
+    await toPlanner(project, `[Worker ${name} answered]\n${report || "(no answer)"}`, `Worker ${name} answered`);
+    noteForOrchestrator(projectId, `[The planner asked worker ${name}]\nQ: ${prompt.slice(0, 400)}\nA: ${report.slice(0, 800)}`);
+  } else if (outcome.status !== "stopped") {
     await tellOrchestrator(projectId, `[Worker ${name} ${outcome.status}]\n${report || "(no report)"}`);
+  }
+  if (outcome.status !== "done") return;
+  if (asks.length) return void askWorker(projectId, name, asks.join("\n\n"));
+  if (follow) continueWorker(projectId, name, follow);
+}
+
+/** The planner asks a worker a question. Runs now if the worker is free, else after its current turn. */
+export async function askWorker(projectId: string, name: string, question: string) {
+  const w = (useOrchestra.getState().workers[projectId] ?? []).find((x) => x.name === name);
+  const got = await getConfig(projectId);
+  if (!got) return;
+  if (!w) return toPlanner(got.project, `[Desk] There is no worker named "${name}". Workers: ${(useOrchestra.getState().workers[projectId] ?? []).map((x) => x.name).join(", ") || "none"}.`);
+  if (w.status === "running" || w.status === "queued" || !w.sessionId) {
+    if (!w.sessionId && w.status !== "running" && w.status !== "queued")
+      return toPlanner(got.project, `[Desk] Worker ${name} never started a session, so it can't be asked. Its task: ${w.task.slice(0, 300)}`);
+    return patchWorker(projectId, name, { asks: [...(w.asks ?? []), question] });
+  }
+  patchWorker(projectId, name, { status: "running", startedAt: Date.now() });
+  void runWorker(projectId, name, `Question from the planner. Answer it from what you did and what's in your worktree; don't change any files.\n\n${question}`, true, "ask");
 }
 
 /** Live status for the planner's system prompt, so "how's it going" needs no round trip. */
-export function orchestraStatus(projectId: string, now = Date.now()): string {
+export function orchestraStatus(projectId: string, now = Date.now(), changes?: Record<string, string>): string {
   const st = useOrchestra.getState();
   const ws = st.workers[projectId] ?? [];
   const mins = (t?: number) => (t ? `${Math.max(0, Math.round((now - t) / 60000))}m` : "");
-  const rows = ws.map(
-    (w) =>
-      `- ${w.name}: ${w.status}${w.startedAt ? ` (${w.status === "running" ? "for " + mins(w.startedAt) : "ended " + mins(w.endedAt) + " ago"})` : ""}. Task: ${w.task.slice(0, 140)}${w.lastText ? `. Latest: ${w.lastText.slice(0, 200)}` : ""}`,
+  const rows = ws.map((w) =>
+    [
+      `- ${w.name}: ${w.status}${w.startedAt ? ` (${w.status === "running" ? "for " + mins(w.startedAt) : "ended " + mins(w.endedAt) + " ago"})` : ""}. Task: ${w.task.slice(0, 200)}`,
+      w.cwd || w.sessionId ? `  Worktree: ${w.cwd ?? `.claude/worktrees/${w.name}`}` : "",
+      changes?.[w.name] ? `  Changed files: ${changes[w.name]}` : "",
+      w.status === "running" && w.lastText ? `  Doing now: ${w.lastText.slice(0, 200)}` : "",
+      w.report ? `  Last report:\n${w.report.slice(0, 1500).replace(/^/gm, "    ")}` : "",
+      w.asks?.length ? `  Your questions waiting for it: ${w.asks.length}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
   const notes = (st.inbox[projectId] ?? []).length;
   return [
@@ -379,6 +416,49 @@ export function orchestraStatus(projectId: string, now = Date.now()): string {
     `Pending approvals for the user: ${st.approvals.filter((a) => a.projectId === projectId).length}.`,
     "</orchestra_status>",
   ].join("\n");
+}
+
+/** orchestraStatus plus each worker's changed files (committed and uncommitted), read from its worktree. */
+export async function orchestraStatusWithChanges(projectId: string): Promise<string> {
+  const changes: Record<string, string> = {};
+  for (const w of useOrchestra.getState().workers[projectId] ?? []) {
+    if (!w.cwd) continue;
+    try {
+      const i = await invoke<{ branch: string; files: string[]; uncommitted: string[] }>("git_review_info", { cwd: w.cwd });
+      const files = [...new Set([...i.files.map((f) => f.split("\t").pop() ?? f), ...i.uncommitted.map((f) => f.slice(3))])];
+      changes[w.name] = `${files.slice(0, 25).join(", ") || "none"}${files.length > 25 ? ` (+${files.length - 25} more)` : ""} (branch ${i.branch}${i.uncommitted.length ? `, ${i.uncommitted.length} uncommitted` : ""})`;
+    } catch {
+      /* worktree gone or not a repo */
+    }
+  }
+  return orchestraStatus(projectId, Date.now(), changes);
+}
+
+/** Read the orchestrator session's context size from its transcript (what Claude Code itself counts). */
+async function refreshOrchContext(projectId: string, sessionId: string) {
+  try {
+    const all = await invoke<{ id: string; contextTokens: number }[]>("cc_sessions", { days: 2, limit: 300 });
+    const s = all.find((x) => x.id === sessionId);
+    if (s) useOrchestra.getState().set((st) => ({ orchContext: { ...st.orchContext, [projectId]: s.contextTokens } }));
+  } catch {
+    /* not critical */
+  }
+}
+
+/**
+ * Hand the orchestrator off to a fresh session: it first brings orchestra/state.md fully up to date,
+ * then the next hand-off starts a new session that reads it. Keeps the orchestrator's context small.
+ */
+export async function handoffOrchestrator(projectId: string) {
+  if (useOrchestra.getState().busy[projectId]) throw new Error("The orchestrator is busy. Try again when it's idle.");
+  const got = await getConfig(projectId);
+  if (!got?.cfg.orchestratorSessionId) return;
+  await tellOrchestrator(
+    projectId,
+    `[Desk] You're being handed off to a fresh session to keep context small. Bring ${STATE_FILE} fully up to date now: goal, every worker (name, branch, status), findings with file:line, decisions, open questions, and what to do next. Then reply with one line saying it's done.`,
+  );
+  await saveConfig(projectId, { orchestratorSessionId: undefined });
+  useOrchestra.getState().set((st) => ({ orchContext: { ...st.orchContext, [projectId]: 0 } }));
 }
 
 /** One turn in an orchestrator or worker session, typed by the user in Desk, under the project's policy. */
