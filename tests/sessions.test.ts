@@ -48,3 +48,12 @@ describe("cleanPrompt", () => {
     expect(cleanPrompt("Google Play Store subscription")).toBe("Google Play Store subscription");
   });
 });
+
+import { cloudSessionId } from "../src/lib/cloudSessions";
+describe("cloudSessionId", () => {
+  it("reads ids from links and raw ids", () => {
+    expect(cloudSessionId("https://claude.ai/code/session_01DkFDY8E1oPx6Q1DxTx6bfa")).toBe("session_01DkFDY8E1oPx6Q1DxTx6bfa");
+    expect(cloudSessionId("  session_01AAAAAAAAAAAA ")).toBe("session_01AAAAAAAAAAAA");
+    expect(cloudSessionId("hello")).toBeNull();
+  });
+});

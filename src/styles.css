@@ -382,3 +382,4 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .dev-update-err { max-height: 120px; overflow: auto; white-space: pre-wrap; margin: 0; }
 .proj-tag { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 10px; border: 1px solid var(--border); background: rgba(217,119,87,0.14); color: var(--text); font-size: 11px; line-height: 17px; cursor: pointer; vertical-align: 1px; }
 .proj-tag:hover { background: rgba(217,119,87,0.25); }
+.cloud-known { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
