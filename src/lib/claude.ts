@@ -379,7 +379,11 @@ export function describeError(e: unknown): string {
   if (e instanceof Anthropic.AuthenticationError) return "Your API key was rejected. Check it in Settings.";
   if (e instanceof Anthropic.RateLimitError) return "Rate limited by the API. Wait a moment and retry.";
   if (e instanceof Anthropic.BadRequestError) return `The API rejected the request: ${e.message}`;
-  if (e instanceof Anthropic.APIConnectionError) return "Could not reach api.anthropic.com. Check your connection.";
+  if (e instanceof Anthropic.APIConnectionError) {
+    const cause = (e as { cause?: unknown }).cause;
+    const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+    return `Could not reach api.anthropic.com. Check your connection.${detail ? ` (${detail})` : ""}`;
+  }
   if (e instanceof Anthropic.APIError) return `API error ${e.status ?? ""}: ${e.message}`;
   return e instanceof Error ? e.message : String(e);
 }
