@@ -7,6 +7,42 @@ Tauri 2 (Rust shell, tiny binary) + React/TypeScript. Everything is stored local
 
 ![Chat in a project](docs/chat.png)
 
+## Install
+
+1. **Install Claude Code and sign in** (Claude Desk talks to Claude through it, so there's no API key to set up): follow [claude.com/claude-code](https://claude.com/claude-code), then run `claude` once in a terminal.
+2. **Install Claude Desk** from the [latest release](https://github.com/Aarsh04/Claude-desk/releases/latest):
+
+| System | Download | Notes |
+|---|---|---|
+| macOS (Apple Silicon and Intel) | `Claude.Desk_<version>_universal.dmg` | Drag to Applications. The first time, right-click the app → **Open** (not notarized yet). |
+| Windows 10/11 | `Claude.Desk_<version>_x64_en-US.msi` or `_x64-setup.exe` | If SmartScreen warns, **More info → Run anyway**. |
+| Linux | `.AppImage` (any distro) or `_amd64.deb` (Debian/Ubuntu) | `chmod +x Claude.Desk_*.AppImage && ./Claude.Desk_*.AppImage` or `sudo apt install ./Claude.Desk_*_amd64.deb` |
+
+Or one line on macOS / Linux, which also skips the macOS "unidentified developer" prompt:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Aarsh04/Claude-desk/main/scripts/install.sh | bash
+```
+
+Homebrew (once the tap is published, see `packaging/homebrew/`): `brew install --cask Aarsh04/tap/claude-desk`.
+
+Open the app and check Settings → General → **Test**: it should find Claude Code. To use an Anthropic API key instead, switch the backend there.
+
+### Why the security warnings
+
+Release builds aren't code-signed yet, so macOS Gatekeeper and Windows SmartScreen warn the first time. Fixing that needs:
+- **macOS:** an Apple Developer account ($99/year) with a *Developer ID Application* certificate. Add the `APPLE_*` secrets listed in `.github/workflows/release.yml` and the builds are signed and notarized automatically.
+- **Windows:** an OV/EV code-signing certificate (or Azure Trusted Signing). SmartScreen warnings fade as a signed app builds reputation.
+
+### Publishing a release
+
+```bash
+# bump "version" in src-tauri/tauri.conf.json and package.json, then
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The "Build desktop app" workflow builds all three platforms and publishes the release with the installers attached. Running it from the Actions tab instead makes a draft release for testing.
+
 ## What it does
 
 **Organize**
@@ -63,22 +99,17 @@ Tauri 2 (Rust shell, tiny binary) + React/TypeScript. Everything is stored local
 | Ctrl/Cmd , | Settings |
 | Enter / Shift+Enter | Send / newline (switchable to Ctrl+Enter in Settings) |
 
-## Getting the app
-
-**Easiest:** in GitHub, go to Actions → "Build desktop app" → Run workflow. When it finishes, a draft release has installers for macOS (Apple Silicon and Intel), Windows and Linux. Builds are unsigned: on macOS right-click the app and choose Open the first time.
-
-**From source:**
+## Build from source
 
 ```bash
 # once: install Rust (https://rustup.rs) and Node 20+
+# Linux also needs: sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 npm install
 npm run tauri dev      # run the desktop app with hot reload
-npm run tauri build    # build an installer for this machine
+npm run tauri build    # build an installer for this machine (in src-tauri/target/release/bundle)
 ```
 
 `npm run dev` also runs the UI in a normal browser at http://localhost:1420, which is handy for UI work (it calls the API directly with CORS).
-
-Install Claude Code (claude.com/claude-code) and run `claude` once in a terminal to sign in. Claude Desk finds it automatically; Settings → General → Test confirms it works. To use an API key instead, switch the backend there and paste a key from console.anthropic.com.
 
 How the Claude Code backend works: each turn runs `claude -p` with streaming JSON output, no session persistence, no MCP servers, and only the tools the chat needs (Read for attachments, Read/Glob/Grep for a linked folder, plus Edit/Write when edits are allowed, WebSearch/WebFetch when web is on). The conversation so far is sent as a transcript, so edit, regenerate, fork and model switching all work.
 

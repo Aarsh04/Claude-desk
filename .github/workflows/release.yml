@@ -1,7 +1,8 @@
 name: Build desktop app
 
-# Run from the Actions tab (or push a tag like v0.1.0) to get installers
-# for macOS (Apple Silicon + Intel), Windows and Linux as a draft release.
+# Push a version tag (git tag v0.2.0 && git push origin v0.2.0) to publish a GitHub Release
+# with installers for macOS (universal), Windows and Linux. Running it from the Actions tab
+# instead makes a draft release, handy for testing.
 on:
   workflow_dispatch:
   push:
@@ -16,9 +17,7 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
+            args: --target universal-apple-darwin
           - platform: windows-latest
             args: ""
           - platform: ubuntu-22.04
@@ -45,10 +44,28 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Code signing (optional). Add these repository secrets to ship signed builds:
+          # macOS: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+          #        APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID  (Developer ID + notarization)
+          # Then uncomment:
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'claude-desk-v__VERSION__' }}
           releaseName: "Claude Desk v__VERSION__"
-          releaseBody: "Unsigned build. On macOS, right-click the app and choose Open the first time."
-          releaseDraft: true
+          releaseBody: |
+            ## Install
+            - **macOS** (Apple Silicon and Intel): download the `.dmg`, drag Claude Desk to Applications. The first time, right-click the app and choose **Open** (the build isn't notarized yet).
+            - **Windows**: download the `.msi` (or `-setup.exe`) and run it. If SmartScreen warns, click **More info → Run anyway**.
+            - **Linux**: download the `.AppImage` (`chmod +x` and run) or the `.deb` (`sudo apt install ./Claude.Desk_*.deb`).
+
+            Or in a terminal: `curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | bash`
+
+            Claude Desk talks to Claude through [Claude Code](https://claude.com/claude-code): install it and run `claude` once to sign in.
+          releaseDraft: ${{ github.ref_type != 'tag' }}
           prerelease: false
           args: ${{ matrix.args }}
