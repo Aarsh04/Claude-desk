@@ -17,6 +17,10 @@ export interface CcSession {
   contextTokens: number;
   outputTokensTotal: number;
   model: string;
+  /** claude.ai project that started the session (empty for hand-started ones). */
+  projectName?: string;
+  projectId?: string;
+  projectThread?: string;
 }
 
 /**
@@ -109,3 +113,10 @@ export function sessionTitle(s: CcSession): string {
   const m = /^Hand-off brief from the previous session "([^"]+)"/.exec(raw);
   return m ? `${m[1]} ↪ continued` : raw;
 }
+
+/** Tag text for the claude.ai project a session came from, or "" for hand-started sessions. */
+export const projectTag = (s: Pick<CcSession, "projectName" | "projectId">) => s.projectName || (s.projectId ? "Claude project" : "");
+
+/** Link to the project thread that started the session, when known. */
+export const projectLink = (s: Pick<CcSession, "projectId" | "projectThread">) =>
+  s.projectId ? `https://claude.ai/code/project/${s.projectId}${s.projectThread ? `?thread=${s.projectThread}` : ""}` : "";

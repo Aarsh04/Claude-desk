@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { ProjectTag } from "./ProjectTag";
 import { isTauri } from "../lib/claude";
 import { formatTokens } from "../lib/models";
 import { useUI } from "../lib/store";
-import { classify, featureOf, folderOf, handoffSession, sessionTitle, type CcSession, type SessionState } from "../lib/sessions";
+import { classify, featureOf, folderOf, handoffSession, projectTag, sessionTitle, type CcSession, type SessionState } from "../lib/sessions";
 import { describeError } from "../lib/claude";
 import { useSettings } from "../lib/settings";
 import { CloudSessionPanel } from "./CloudSessionPanel";
@@ -29,7 +30,7 @@ export function SessionsView() {
   const [sessions, setSessions] = useState<CcSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [groupBy, setGroupBy] = useState<"feature" | "folder" | "state">("state");
+  const [groupBy, setGroupBy] = useState<"feature" | "folder" | "state" | "project">("state");
   const [q, setQ] = useState("");
   const [days, setDays] = useState(3);
   const notify = useUI((s) => s.notify);
@@ -77,14 +78,14 @@ export function SessionsView() {
     const ql = q.trim().toLowerCase();
     return (sessions ?? [])
       .map((s) => ({ s, state: classify(s, now), title: sessionTitle(s) }))
-      .filter(({ s, title }) => !ql || `${title} ${s.cwd} ${s.gitBranch} ${s.lastText}`.toLowerCase().includes(ql));
+      .filter(({ s, title }) => !ql || `${title} ${s.cwd} ${s.gitBranch} ${s.lastText} ${s.projectName ?? ""}`.toLowerCase().includes(ql));
   }, [sessions, now, q]);
 
   const groups = useMemo(() => {
     const order: SessionState[] = ["blocked", "reply", "working", "idle"];
     const m = new Map<string, typeof rows>();
     for (const r of rows) {
-      const key = groupBy === "state" ? r.state : groupBy === "folder" ? folderOf(r.s.cwd) : featureOf(r.title, r.s.cwd);
+      const key = groupBy === "state" ? r.state : groupBy === "folder" ? folderOf(r.s.cwd) : groupBy === "project" ? projectTag(r.s) || "Started by you" : featureOf(r.title, r.s.cwd);
       m.set(key, [...(m.get(key) ?? []), r]);
     }
     const entries = [...m.entries()];
@@ -134,6 +135,7 @@ export function SessionsView() {
             <option value="state">Group by state</option>
             <option value="feature">Group by feature</option>
             <option value="folder">Group by folder</option>
+            <option value="project">Group by project</option>
           </select>
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={1}>Last day</option>
@@ -178,6 +180,7 @@ export function SessionsView() {
                       {title}
                     </div>
                     <div className="muted small truncate" title={s.cwd}>
+                      <ProjectTag s={s} />
                       📁 {folderOf(s.cwd)}
                       {s.gitBranch && ` · ⎇ ${s.gitBranch}`}
                       {s.model && ` · ${s.model.replace("claude-", "")}`}

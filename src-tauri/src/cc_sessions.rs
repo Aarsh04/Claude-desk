@@ -11,6 +11,51 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HEAD_BYTES: u64 = 96 * 1024;
 const TAIL_BYTES: u64 = 512 * 1024;
+/// The prompt snapshot (which names the project) is near the start but can be large.
+const PROJECT_SCAN_BYTES: u64 = 1024 * 1024;
+
+fn ident_after<'a>(raw: &'a str, marker: &str) -> Option<&'a str> {
+    let i = raw.find(marker)? + marker.len();
+    let rest = &raw[i..];
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+/// Project name, `chan_…` id and `cmsg_…` thread from a transcript's raw JSONL text.
+/// Project-started sessions carry `Project: "<name>" (id: `chan_…`)` in their prompt snapshot;
+/// older ones only have the project id in their wake messages. Hand-started sessions have neither.
+fn project_of(raw: &str) -> (String, String, String) {
+    let mut name = String::new();
+    let mut id = String::new();
+    for marker in ["Project: \\\"", "Project: \""] {
+        if let Some(i) = raw.find(marker) {
+            let rest = &raw[i + marker.len()..];
+            let close = if marker.ends_with("\\\"") { "\\\"" } else { "\"" };
+            if let Some(end) = rest.find(close) {
+                if end <= 120 {
+                    name = rest[..end].to_string();
+                    let tail = &rest[end..(end + 80).min(rest.len())];
+                    if let Some(c) = ident_after(tail, "(id: `") {
+                        id = c.to_string();
+                    }
+                }
+            }
+            break;
+        }
+    }
+    if id.is_empty() {
+        for m in ["<project id=\\\"", "<project id=\""] {
+            if let Some(c) = ident_after(raw, m) {
+                if c.starts_with("chan_") {
+                    id = c.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    let thread = if id.is_empty() { String::new() } else { ident_after(raw, "thread=cmsg_").map(|t| format!("cmsg_{t}")).unwrap_or_default() };
+    (name, id, thread)
+}
 
 #[derive(Serialize, Default, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +79,10 @@ pub struct CcSession {
     pub context_tokens: u64,
     pub output_tokens_total: u64,
     pub model: String,
+    /// The claude.ai project that started this session (Remote Control from a project thread), if any.
+    pub project_name: String,
+    pub project_id: String,
+    pub project_thread: String,
 }
 
 fn config_dirs() -> Vec<PathBuf> {
@@ -206,6 +255,11 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
         modified_ms: meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64,
         ..Default::default()
     };
+
+    let (pn, pi, pt) = project_of(&read_range(path, false, PROJECT_SCAN_BYTES));
+    s.project_name = pn;
+    s.project_id = pi;
+    s.project_thread = pt;
 
     let mut fallback = String::new();
     for line in read_range(path, false, HEAD_BYTES).lines() {
@@ -563,6 +617,18 @@ mod live {
 }
 
 #[cfg(test)]
+mod project_check {
+    #[test]
+    fn finds_the_project() {
+        let snap = r###"{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":"## Where you are\n\nProject: \"Subs Revamp\" (id: `chan_01ABC`)\nTopic: \"x\" ... https://claude.ai/code/project/chan_01ABC?thread=cmsg_01XYZ ..."}}"###;
+        assert_eq!(super::project_of(snap), ("Subs Revamp".into(), "chan_01ABC".into(), "cmsg_01XYZ".into()));
+        let wake = r#"{"type":"queue-operation","operation":"enqueue","content":"<wake reason=\"mention\"><project id=\"chan_01QQ\" type=\"project\">"}"#;
+        assert_eq!(super::project_of(wake), (String::new(), "chan_01QQ".into(), String::new()));
+        assert_eq!(super::project_of(r#"{"type":"user","message":{"content":"hello"}}"#), (String::new(), String::new(), String::new()));
+    }
+}
+
+#[cfg(test)]
 mod ts_check {
     #[test]
     fn parses_timestamps() {
@@ -599,6 +665,8 @@ mod transcript_check {
     fn opens_a_real_transcript() {
         let f = std::env::var("DESK_TEST_TRANSCRIPT").unwrap_or_default();
         if f.is_empty() { return; }
+        let s = super::parse_session(std::path::Path::new(&f)).unwrap();
+        eprintln!("PROJECT {:?} {:?} {:?}", s.project_name, s.project_id, s.project_thread);
         let t = super::cc_transcript(f).expect("should open");
         assert!(!t.is_empty());
         assert!(super::cc_transcript("/etc/passwd".into()).is_err());

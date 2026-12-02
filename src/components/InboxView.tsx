@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ProjectTag } from "./ProjectTag";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { useUI } from "../lib/store";
@@ -97,6 +98,7 @@ export function InboxView() {
               ) : (
                 <>
                   <div className="muted small truncate" title={it.session.cwd}>
+                    <ProjectTag s={it.session} />
                     📁 {folderOf(it.session.cwd)}
                     {it.session.gitBranch && ` · ⎇ ${it.session.gitBranch}`}
                   </div>
