@@ -9,11 +9,31 @@ use std::fs;
 /// Write a text file chosen by the user in the native save dialog (chat exports, backups).
 #[tauri::command]
 fn write_text_file(path: String, content: String) -> Result<(), String> {
+    check_target(&path)?;
     fs::write(&path, content).map_err(|e| format!("Could not write {path}: {e}"))
+}
+
+/// Paths from the webview must be absolute, free of `..`, and never a directory.
+fn check_target(path: &str) -> Result<(), String> {
+    let p = std::path::Path::new(path);
+    if path.is_empty() || !p.is_absolute() {
+        return Err(format!("Refusing non-absolute path: {path}"));
+    }
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("Refusing path with '..': {path}"));
+    }
+    if fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false) {
+        return Err(format!("Refusing to touch a directory: {path}"));
+    }
+    Ok(())
 }
 
 #[tauri::command]
 fn delete_file(path: String) -> Result<(), String> {
+    check_target(&path)?;
+    if !fs::symlink_metadata(&path).map(|m| m.is_file() || m.file_type().is_symlink()).unwrap_or(false) {
+        return Err(format!("Not a regular file: {path}"));
+    }
     fs::remove_file(&path).map_err(|e| format!("Could not delete {path}: {e}"))
 }
 
@@ -74,4 +94,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_commands_refuse_bad_paths() {
+        let dir = std::env::temp_dir().join(format!("cd-lib-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().to_string();
+        assert!(delete_file(d.clone()).is_err());
+        assert!(dir.exists());
+        assert!(write_text_file(d.clone(), "x".into()).is_err());
+        assert!(delete_file("relative.txt".into()).is_err());
+        assert!(write_text_file(format!("{d}/../x.txt"), "x".into()).is_err());
+        let f = format!("{d}/a.txt");
+        write_text_file(f.clone(), "x".into()).unwrap();
+        delete_file(f.clone()).unwrap();
+        assert!(!std::path::Path::new(&f).exists());
+        fs::remove_dir_all(dir).ok();
+    }
 }

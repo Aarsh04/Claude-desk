@@ -18,11 +18,22 @@ fn resolve(root: &str, rel: &str, must_exist: bool) -> Result<PathBuf, String> {
         return Err("Paths must stay inside the folder (no '..').".into());
     }
     let joined = root.join(rel);
-    let checked = if must_exist {
+    let checked = if must_exist || fs::symlink_metadata(&joined).is_ok() {
+        // Existing paths (including a symlink at the target itself) are fully resolved,
+        // so writing through a symlink that points outside the folder is refused.
         fs::canonicalize(&joined).map_err(|_| format!("Not found: {}", rel.display()))?
     } else {
-        // For new files, the parent must exist inside the root.
+        // For new files, check the deepest existing ancestor is inside the root *before*
+        // creating directories, so a symlinked parent can't make us mkdir outside it.
         let parent = joined.parent().ok_or("Bad path")?;
+        let mut existing = parent;
+        while fs::symlink_metadata(existing).is_err() {
+            existing = existing.parent().ok_or("Bad path")?;
+        }
+        let existing_c = fs::canonicalize(existing).map_err(|e| e.to_string())?;
+        if !existing_c.starts_with(&root) {
+            return Err("That path points outside the folder.".into());
+        }
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         fs::canonicalize(parent).map_err(|e| e.to_string())?.join(joined.file_name().ok_or("Bad path")?)
     };
@@ -150,5 +161,26 @@ mod tests {
         assert!(list.entries.contains(&"src/".to_string()));
         assert!(fs_write(root, "../escape.txt".into(), "x".into()).is_err());
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_escapes() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("cd-fs-sym-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "s").unwrap();
+        symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+        symlink(&outside, root.join("out")).unwrap();
+        let r = root.to_string_lossy().to_string();
+        assert!(fs_write(r.clone(), "link.txt".into(), "pwned".into()).is_err());
+        assert_eq!(fs::read_to_string(outside.join("secret.txt")).unwrap(), "s");
+        assert!(fs_write(r.clone(), "out/new/x.txt".into(), "x".into()).is_err());
+        assert!(!outside.join("new").exists());
+        assert!(fs_read(r, "out/secret.txt".into()).is_err());
+        fs::remove_dir_all(base).ok();
     }
 }
