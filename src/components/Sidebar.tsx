@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { UpdateButton } from "./UpdatePanel";
 import { useLiveQuery } from "dexie-react-hooks";
 import { createChat } from "../lib/actions";
 import { db, deleteChat, deleteFolder, deleteProject, forkChat, uid } from "../lib/db";
@@ -273,6 +274,7 @@ export function Sidebar() {
           ⚙
         </button>
       </div>
+      <UpdateButton onOpen={() => ui().set({ settingsOpen: true })} />
       <div className="side-actions">
         <button className="btn primary grow" onClick={() => newChat(null)}>
           + New chat <kbd>{MOD} N</kbd>

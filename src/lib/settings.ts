@@ -21,6 +21,8 @@ export interface Settings {
   ccSaveSessions: boolean;
   /** Let Claude Code see ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN from the environment (bills the API instead of the plan). */
   ccAllowApiKeyEnv: boolean;
+  /** Source folder the app was built from, for in-app updates. */
+  sourceRepo: string;
 }
 
 const KEY = "claude-desk.settings";
@@ -39,6 +41,7 @@ const defaults: Settings = {
   claudePath: "",
   ccSaveSessions: true,
   ccAllowApiKeyEnv: false,
+  sourceRepo: "~/claude-desk",
 };
 
 function load(): Settings {

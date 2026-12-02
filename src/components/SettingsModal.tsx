@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { UpdatePanel } from "./UpdatePanel";
 import { useLiveQuery } from "dexie-react-hooks";
 import { makeClient, describeError, isTauri } from "../lib/claude";
 import { ccComplete, ccDetect } from "../lib/ccBackend";
@@ -113,6 +114,8 @@ export function SettingsModal() {
               </div>
             </>
           )}
+
+          <UpdatePanel />
 
           <label className="field-label">Anthropic API key {s.backend === "claude-code" && <span className="muted small">optional fallback</span>}</label>
           <div className="row-btns">

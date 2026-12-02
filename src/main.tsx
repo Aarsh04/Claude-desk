@@ -11,7 +11,10 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
 );
 
 // Project mode: pick up approval requests from orchestrators and workers (desktop app only).
-if ("__TAURI_INTERNALS__" in window) import("./lib/orchestraRun").then((m) => m.startApprovalPolling());
+if ("__TAURI_INTERNALS__" in window) {
+  import("./lib/orchestraRun").then((m) => m.startApprovalPolling());
+  import("./lib/updates").then((m) => m.startUpdateChecks());
+}
 
 // Dev-only handle for poking at UI state from the console or browser tests.
 if (import.meta.env.DEV) {

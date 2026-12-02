@@ -5,6 +5,7 @@ mod watch;
 mod locks;
 mod desk_files;
 mod git_review;
+mod update;
 
 use std::fs;
 
@@ -116,7 +117,10 @@ pub fn run() {
             git_review::git_review_info,
             git_review::git_uncommit,
             git_review::git_recommit,
-            git_review::open_in_android_studio
+            git_review::open_in_android_studio,
+            update::update_check,
+            update::update_run,
+            update::update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");

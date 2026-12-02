@@ -325,9 +325,11 @@ pub struct CcTurn {
 #[tauri::command]
 pub fn cc_transcript(file: String) -> Result<Vec<CcTurn>, String> {
     let path = Path::new(&file);
-    let ok_dir = config_dirs().iter().any(|d| path.starts_with(d));
-    if !ok_dir || path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-        return Err("Not a Claude Code transcript".into());
+    // Compare real paths, so symlinked homes or config dirs (and `..`) can't fool the check either way.
+    let real = std::fs::canonicalize(path).map_err(|e| format!("Can't open this session's transcript ({file}): {e}"))?;
+    let ok_dir = config_dirs().iter().any(|d| real.starts_with(std::fs::canonicalize(d).unwrap_or_else(|_| d.clone())));
+    if !ok_dir || real.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        return Err(format!("Not a Claude Code transcript: {file}"));
     }
     let mut out: Vec<CcTurn> = Vec::new();
     for line in read_range(path, true, 2 * 1024 * 1024).lines() {
@@ -507,5 +509,18 @@ mod live {
         for s in super::cc_sessions(Some(30), Some(10)).unwrap() {
             println!("{} | {} | ctx {} | last {} {:?} | stop {} | tool {} | {}", s.id, s.cwd, s.context_tokens, s.last_role, s.last_text.chars().take(60).collect::<String>(), s.last_stop_reason, s.pending_tool, s.first_prompt.chars().take(60).collect::<String>());
         }
+    }
+}
+
+#[cfg(test)]
+mod transcript_check {
+    #[test]
+    fn opens_a_real_transcript() {
+        let f = std::env::var("DESK_TEST_TRANSCRIPT").unwrap_or_default();
+        if f.is_empty() { return; }
+        let t = super::cc_transcript(f).expect("should open");
+        assert!(!t.is_empty());
+        assert!(super::cc_transcript("/etc/passwd".into()).is_err());
+        assert!(super::cc_transcript(format!("{}/.claude/projects/../x.jsonl", std::env::var("HOME").unwrap())).is_err());
     }
 }
