@@ -289,6 +289,14 @@ export function Sidebar() {
           <span className="cc-icon">⌘</span>
           <span className="row-label">Claude Code sessions</span>
         </div>
+        <div
+          className={`row project-row ${scope.kind === "watchers" ? "active" : ""}`}
+          onClick={() => ui().setScope({ kind: "watchers" })}
+          title="Wake a Claude Code session when a PR or Slack channel gets new activity"
+        >
+          <span className="cc-icon">◉</span>
+          <span className="row-label">Watchers</span>
+        </div>
       </div>
 
       <div className="side-section">

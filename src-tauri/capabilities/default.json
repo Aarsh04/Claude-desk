@@ -9,7 +9,7 @@
     "opener:default",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://api.anthropic.com/*" }]
+      "allow": [{ "url": "https://api.anthropic.com/*" }, { "url": "https://slack.com/api/*" }]
     }
   ]
 }

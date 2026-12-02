@@ -21,7 +21,7 @@ fn home() -> PathBuf {
 }
 
 /// GUI apps on macOS don't get the shell's PATH, so add the usual install locations.
-fn augmented_path() -> String {
+pub(crate) fn augmented_path() -> String {
     let h = home();
     let mut extra: Vec<PathBuf> = vec![
         h.join(".claude/local"),
