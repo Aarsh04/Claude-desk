@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { editAndResend, regenerate, retry, sendMessage, stop } from "../lib/actions";
-import { chatMessages, db, deleteChat, forkChat } from "../lib/db";
+import { contextSize, editAndResend, handoff, regenerate, retry, sendMessage, stop } from "../lib/actions";
+import { chatMessages, db, deleteChat, forkChat, uid } from "../lib/db";
 import { chatToMarkdown, saveText, slugify } from "../lib/exporter";
 import { EFFORTS, formatCost, formatTokens, MODELS, modelInfo } from "../lib/models";
 import { useSettings } from "../lib/settings";
@@ -10,6 +10,10 @@ import type { Chat, Effort, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
 import { InlineInput, useMenu } from "./ui";
+
+const CONTEXT_WINDOW = 1_000_000;
+/** Past this, suggest a hand-off: turns get slower and pricier. */
+const CONTEXT_WARN = 150_000;
 
 export function ChatView({ chat }: { chat: Chat }) {
   const messages = useLiveQuery(() => chatMessages(chat.id), [chat.id]) ?? [];
@@ -71,6 +75,16 @@ export function ChatView({ chat }: { chat: Chat }) {
 
   const exportMd = async () => {
     await saveText(`${slugify(chat.title)}.md`, chatToMarkdown(chat, messages));
+  };
+
+  const ctx = contextSize(messages);
+  const ctxPct = Math.min(100, (ctx / CONTEXT_WINDOW) * 100);
+  const doHandoff = async () => {
+    const id = await handoff(chat.id);
+    if (id) {
+      ui().openChat(id);
+      ui().notify("Continued in a new chat with a hand-off brief");
+    }
   };
 
   const last = messages[messages.length - 1];
@@ -141,6 +155,7 @@ export function ChatView({ chat }: { chat: Chat }) {
                     ui().notify("Copied chat as Markdown");
                   },
                 },
+                { label: "Continue in new chat (hand-off brief)", onClick: doHandoff },
                 {
                   label: "Duplicate chat",
                   onClick: async () => ui().openChat(await forkChat(chat.id, "")),
@@ -180,6 +195,19 @@ export function ChatView({ chat }: { chat: Chat }) {
             onBlur={() => tagDraft && addTag(tagDraft)}
           />
         </div>
+        {ctx > 0 && (
+          <span className="ctx" title={`Context in use: ${formatTokens(ctx)} of ${formatTokens(CONTEXT_WINDOW)} tokens. Long contexts cost more per turn and get less focused.`}>
+            <span className="ctx-bar">
+              <span className={`ctx-fill ${ctx > CONTEXT_WARN ? "warn" : ""}`} style={{ width: `${Math.max(2, ctxPct)}%` }} />
+            </span>
+            <span className="muted small">{formatTokens(ctx)} ctx</span>
+            {ctx > CONTEXT_WARN && !live && (
+              <button className="link-btn accent" onClick={doHandoff}>
+                Hand off to new chat
+              </button>
+            )}
+          </span>
+        )}
         {totals.cost > 0 && (
           <span className="muted small" title={`${formatTokens(totals.cacheRead)} input tokens served from cache`}>
             {formatTokens(totals.input)} in · {formatTokens(totals.output)} out · {formatCost(totals.cost)}
@@ -271,6 +299,22 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
   const copy = () => {
     navigator.clipboard.writeText(m.text);
     ui().notify("Copied");
+  };
+  const saveToKnowledge = async () => {
+    if (!chat.projectId) return;
+    const name = `${chat.title.replace(/[\\/:*?"<>|]/g, "").slice(0, 50) || "note"} (${new Date(m.createdAt).toISOString().slice(0, 10)}).md`;
+    await db.files.add({
+      id: uid(),
+      projectId: chat.projectId,
+      name,
+      mime: "text/plain",
+      kind: "text",
+      text: m.text,
+      size: m.text.length,
+      enabled: true,
+      createdAt: Date.now(),
+    });
+    ui().notify("Saved to project knowledge. Every chat in this project now sees it.");
   };
   const fork = async () => {
     const id = await forkChat(chat.id, m.id);
@@ -365,6 +409,11 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           {m.role === "assistant" && !busy && (
             <button className="link-btn" onClick={() => regenerate(chat.id, m.id)}>
               Regenerate
+            </button>
+          )}
+          {m.role === "assistant" && chat.projectId && m.text && (
+            <button className="link-btn" onClick={saveToKnowledge} title="Add this reply to the project's knowledge files">
+              Save to project
             </button>
           )}
           <button className="link-btn" onClick={fork} title="Copy the chat up to here into a new chat">

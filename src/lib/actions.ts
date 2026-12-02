@@ -161,3 +161,77 @@ export async function retry(chatId: string) {
 export function stop(chatId: string) {
   useUI.getState().live[chatId]?.abort.abort();
 }
+
+const HANDOFF_PROMPT =
+  "We're moving this work to a fresh chat to keep the context small. Write a hand-off brief for the next chat: " +
+  "the goal, decisions made and why, the current state (including any code or text that must carry over verbatim), " +
+  "open questions, and the very next step. Be complete but compact. Reply with the brief only.";
+
+/**
+ * Summarize a long chat into a brief and continue in a new chat that starts with it.
+ * The brief is stored as the new chat's instructions, so it rides along on every turn.
+ */
+export async function handoff(chatId: string): Promise<string | null> {
+  const ui = useUI.getState();
+  const settings = useSettings.getState();
+  const chat = await db.chats.get(chatId);
+  if (!chat || ui.live[chatId]) return null;
+  const project = chat.projectId ? await db.projects.get(chat.projectId) : null;
+  const files = chat.projectId ? await db.files.where("projectId").equals(chat.projectId).toArray() : [];
+  const history = await chatMessages(chatId);
+  const abort = new AbortController();
+  ui.setLive(chatId, { text: "", thinking: "", status: "Writing a hand-off brief…", abort });
+  try {
+    const result = await streamReply({
+      apiKey: settings.apiKey,
+      model: chat.model,
+      effort: "medium",
+      webSearch: false,
+      system: buildSystem({ globalInstructions: settings.globalInstructions, project, projectFiles: files, chatInstructions: chat.chatInstructions }),
+      messages: buildMessages([...history, { id: "handoff", chatId, role: "user", text: HANDOFF_PROMPT, createdAt: Date.now() }], files),
+      signal: abort.signal,
+      onText: (t) => useUI.getState().setLive(chatId, { text: t }),
+    });
+    if (!result.text.trim()) throw new Error("Claude returned an empty brief.");
+    const now = Date.now();
+    const newId = uid();
+    await db.chats.add({
+      ...chat,
+      id: newId,
+      title: `${chat.title} (cont.)`,
+      pinned: false,
+      chatInstructions:
+        `${chat.chatInstructions ? `${chat.chatInstructions}\n\n` : ""}` +
+        `<handoff_from_previous_chat title="${chat.title.replace(/"/g, "'")}">\n${result.text.trim()}\n</handoff_from_previous_chat>`,
+      forkedFrom: { chatId, messageId: history[history.length - 1]?.id ?? "" },
+      createdAt: now,
+      updatedAt: now,
+    });
+    // Record the cost of the brief on the old chat so spend stays accurate.
+    await db.messages.add({
+      id: uid(),
+      chatId,
+      role: "assistant",
+      text: `**Hand-off brief** (continued in a new chat)\n\n${result.text}`,
+      model: result.model,
+      usage: result.usage,
+      costUsd: result.costUsd,
+      createdAt: now,
+    });
+    return newId;
+  } catch (e) {
+    useUI.getState().notify(describeError(e));
+    return null;
+  } finally {
+    useUI.getState().setLive(chatId, null);
+  }
+}
+
+/** Tokens the last turn sent as input: a good proxy for how full the context is. */
+export function contextSize(messages: Message[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const u = messages[i].usage;
+    if (u) return u.input + u.cacheRead + u.cacheWrite + u.output;
+  }
+  return 0;
+}

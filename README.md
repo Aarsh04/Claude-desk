@@ -24,6 +24,10 @@ Everything is stored locally on your machine.
 - **Saved prompts**: type `/` in the message box to insert one.
 - Auto-generated chat titles (Haiku, fractions of a cent).
 
+**Long chats**
+- A **context meter** in every chat. Past 150k tokens it offers **Hand off to new chat**: Claude writes a brief (goal, decisions, state, next step) and a fresh chat starts with it, so you keep going without the slow, expensive long context. Also in the chat ⋯ menu any time.
+- **Save to project** on any reply turns it into a project knowledge file, so every future chat in that project knows it.
+
 **Find**
 - **Ctrl/Cmd+K** searches every chat's title and messages. Words are ANDed, `"exact phrase"` works, `#tag` filters. Picking a hit jumps to that exact message.
 
@@ -31,6 +35,8 @@ Everything is stored locally on your machine.
 - Tokens and dollar cost per message, per chat, per project, and lifetime. Prompt caching is on for the system prompt, project files and history, so long project chats are much cheaper on later turns.
 - Server-side refusal fallback is enabled, so a policy decline is retried on a fallback model automatically.
 - Export any chat as Markdown. Export/import a full JSON backup.
+- **Import from claude.ai**: Settings → Data → pick the zip from claude.ai's "Export data". Projects keep their instructions and docs; chats land in their project tagged `#imported`. Re-importing updates instead of duplicating.
+- In the desktop app the API key lives in the **OS keychain** (macOS Keychain, Windows Credential Manager, Secret Service on Linux).
 
 ## Keyboard
 
@@ -83,6 +89,5 @@ Notes on the API usage:
 ## Ideas for next
 
 - Mission control for Claude Code sessions (state, context size, "needs you" inbox) next to these chats.
-- Store the API key in the OS keychain instead of app storage.
 - Full-text index (SQLite FTS) once history gets large.
 - MCP connectors and file tools, so chats can act on your local files.

@@ -8,12 +8,11 @@ import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { createChat } from "./lib/actions";
 import { db } from "./lib/db";
-import { useSettings } from "./lib/settings";
+import { loadKeyFromKeychain, useSettings } from "./lib/settings";
 import { useUI } from "./lib/store";
 
 export default function App() {
   const theme = useSettings((s) => s.theme);
-  const apiKey = useSettings((s) => s.apiKey);
   const { chatId, scope, projectPanel, sidebarOpen, paletteOpen, settingsOpen, toast } = useUI();
   const chat = useLiveQuery(() => (chatId ? db.chats.get(chatId) : undefined), [chatId]);
 
@@ -22,8 +21,10 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (!apiKey) useUI.getState().set({ settingsOpen: true });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    loadKeyFromKeychain().then(() => {
+      if (!useSettings.getState().apiKey) useUI.getState().set({ settingsOpen: true });
+    });
+  }, []);
 
   // Global keyboard shortcuts.
   useEffect(() => {

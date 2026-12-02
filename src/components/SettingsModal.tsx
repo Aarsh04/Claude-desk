@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { makeClient, describeError } from "../lib/claude";
 import { db, exportAll, importAll, uid, type Backup } from "../lib/db";
 import { saveText } from "../lib/exporter";
+import { convertClaudeExport, readClaudeExport } from "../lib/claudeImport";
 import { EFFORTS, MODELS } from "../lib/models";
 import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
@@ -56,7 +57,8 @@ export function SettingsModal() {
             </button>
           </div>
           <div className="muted small">
-            {testing ?? "Stored only on this computer. Get one at console.anthropic.com → API keys. Usage is billed to that account."}
+            {testing ??
+              `${s.keychain ? "Stored in your system keychain." : "Stored only on this computer."} Get one at console.anthropic.com → API keys. Usage is billed to that account.`}
           </div>
 
           <div className="grid2">
@@ -173,6 +175,8 @@ function DataTab() {
     cost: (await db.messages.toArray()).reduce((n, m) => n + (m.costUsd ?? 0), 0),
   }));
   const file = useRef<HTMLInputElement>(null);
+  const caiFile = useRef<HTMLInputElement>(null);
+  const [caiStatus, setCaiStatus] = useState<string | null>(null);
   const notify = useUI.getState().notify;
   return (
     <div className="form">
@@ -212,6 +216,39 @@ function DataTab() {
         />
       </div>
       <p className="muted small">Import merges into what's here; records with the same id are replaced.</p>
+
+      <label className="field-label">Bring your chats over from claude.ai</label>
+      <p className="muted small">
+        On claude.ai open Settings → Privacy → Export data. You'll get an email with a zip. Pick that zip (or its conversations.json and
+        projects.json) here. Projects keep their instructions and docs, chats land in their project and are tagged #imported. Importing
+        again updates rather than duplicates.
+      </p>
+      <div className="row-btns">
+        <button className="btn" onClick={() => caiFile.current?.click()}>
+          Import claude.ai export
+        </button>
+        {caiStatus && <span className="muted small">{caiStatus}</span>}
+        <input
+          ref={caiFile}
+          type="file"
+          multiple
+          accept=".zip,.json,application/zip,application/json"
+          hidden
+          onChange={async (e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (!files.length) return;
+            setCaiStatus("Reading…");
+            try {
+              const data = convertClaudeExport(await readClaudeExport(files));
+              await importAll({ app: "claude-desk", version: 1, exportedAt: Date.now(), ...data });
+              setCaiStatus(`Imported ${data.projects.length} projects, ${data.chats.length} chats, ${data.messages.length} messages, ${data.files.length} docs.`);
+            } catch (err) {
+              setCaiStatus(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+      </div>
     </div>
   );
 }
