@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 /** "inbox" = chats without a project. */
-export type Scope = { kind: "inbox" } | { kind: "project"; id: string } | { kind: "sessions" } | { kind: "watchers" } | { kind: "locks" } | { kind: "needs" };
+export type Scope = { kind: "inbox" } | { kind: "project"; id: string } | { kind: "sessions" } | { kind: "watchers" } | { kind: "locks" } | { kind: "needs" } | { kind: "cc"; id: string; file: string; cwd: string; title: string; from?: "needs" | "sessions" };
 
 export interface PendingEdit {
   path: string;

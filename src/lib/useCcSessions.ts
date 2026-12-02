@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { isTauri } from "./claude";
 import { classify, sessionTitle, type CcSession } from "./sessions";
-import { buildNeeds, newlyBlocked, type LiveChatNeed } from "./needs";
+import { buildNeeds, loadDismissed, newlyBlocked, saveDismissed, type LiveChatNeed } from "./needs";
 import { useUI, type LiveReply } from "./store";
 
 interface CcState {
@@ -13,6 +13,16 @@ interface CcState {
 
 /** One shared poller of local Claude Code sessions (last day), used by the Sidebar badge and the "Needs you" view. */
 const useCc = create<CcState>(() => ({ sessions: null, error: null, now: Date.now() }));
+
+/** Sessions the user dismissed from the inbox. */
+export const useDismissed = create<{ map: Record<string, number>; dismiss: (id: string, modifiedMs: number) => void }>((set, get) => ({
+  map: loadDismissed(),
+  dismiss: (id, modifiedMs) => {
+    const map = { ...get().map, [id]: modifiedMs };
+    saveDismissed(map);
+    set({ map });
+  },
+}));
 
 let subscribers = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -91,6 +101,7 @@ const NO_TITLES: Record<string, string> = {};
 export function useNeeds(titles: Record<string, string> = NO_TITLES) {
   const { sessions, error, now } = useCcSessions();
   const live = useUI((s) => s.live);
-  const items = useMemo(() => buildNeeds(sessions ?? [], liveChatNeeds(live, titles), now), [sessions, live, titles, now]);
+  const dismissed = useDismissed((s) => s.map);
+  const items = useMemo(() => buildNeeds(sessions ?? [], liveChatNeeds(live, titles), now, dismissed), [sessions, live, titles, now, dismissed]);
   return { items, error, loaded: sessions !== null, now };
 }

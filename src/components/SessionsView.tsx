@@ -155,7 +155,14 @@ export function SessionsView() {
                 const pct = Math.min(100, (s.contextTokens / CTX_MAX) * 100);
                 const resume = `cd ${quote(s.cwd)} && claude --resume ${s.id}`;
                 return (
-                  <div key={s.id} className={`sess-card st-${state}`}>
+                  <div
+                    key={s.id}
+                    className={`sess-card st-${state} clickable`}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      useUI.getState().setScope({ kind: "cc", id: s.id, file: s.file, cwd: s.cwd, title, from: "sessions" });
+                    }}
+                  >
                     <div className="sess-top">
                       <span className={`sess-state st-${state}`}>{STATE_LABEL[state]}</span>
                       <span className="muted small">{ago(now - s.modifiedMs)}</span>

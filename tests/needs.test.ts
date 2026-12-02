@@ -46,3 +46,22 @@ describe("inbox urgency", () => {
     expect(liveChatNeeds(live, {}).map((n) => n.chatId)).toEqual(["b"]);
   });
 });
+
+describe("inbox noise", () => {
+  const now = 10 * 3_600_000;
+  const s = (id: string, ageMs: number): CcSession => ({ ...base, id, modifiedMs: now - ageMs });
+  it("drops finished turns older than 3 hours and dismissed sessions", () => {
+    const items = buildNeeds([s("fresh", 60_000), s("old", 12 * 3_600_000), s("hidden", 60_000)], [], now, { hidden: now - 60_000 });
+    expect(items.map((i) => i.key)).toEqual(["cc:fresh"]);
+  });
+  it("brings a dismissed session back when it changes", () => {
+    expect(buildNeeds([s("x", 30_000)], [], now, { x: now - 60_000 }).length).toBe(1);
+  });
+});
+
+describe("session titles", () => {
+  it("falls back to the folder and Claude's last line", async () => {
+    const { sessionTitle } = await import("../src/lib/sessions");
+    expect(sessionTitle({ ...base, firstPrompt: "", summary: "", customTitle: "", cwd: "/x/Android", lastText: "**Pushed** the 6 commits.\nMore" })).toBe("Android: Pushed the 6 commits.");
+  });
+});

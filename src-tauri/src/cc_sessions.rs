@@ -138,6 +138,32 @@ fn is_meta_prompt(t: &str) -> bool {
     t.is_empty() || t.starts_with('<') || t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("Caveat:") || t.starts_with("<system-reminder>")
 }
 
+/// What the person actually wrote inside an injected wrapper (`<message …>text</message>` or `<note>text</note>`).
+pub fn wrapped_text(t: &str) -> String {
+    for tag in ["message", "note"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        let mut rest = t;
+        while let Some(i) = rest.find(&open) {
+            let after = &rest[i + open.len()..];
+            // `<messages>` etc. are other tags.
+            if !after.starts_with('>') && !after.starts_with(' ') {
+                rest = after;
+                continue;
+            }
+            let Some(gt) = after.find('>') else { break };
+            let body = &after[gt + 1..];
+            let Some(end) = body.find(&close) else { break };
+            let inner = body[..end].trim();
+            if !inner.is_empty() && !inner.starts_with('<') {
+                return inner.to_string();
+            }
+            rest = &body[end..];
+        }
+    }
+    String::new()
+}
+
 pub fn parse_session(path: &Path) -> Option<CcSession> {
     let meta = fs::metadata(path).ok()?;
     let mut s = CcSession {
@@ -147,6 +173,7 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
         ..Default::default()
     };
 
+    let mut fallback = String::new();
     for line in read_range(path, false, HEAD_BYTES).lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         if s.cwd.is_empty() {
@@ -159,12 +186,18 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
                 let t = content_text(c);
                 if !is_tool_result(c) && !is_meta_prompt(&t) {
                     s.first_prompt = clip(&t, 200);
+                } else if fallback.is_empty() && !is_tool_result(c) {
+                    fallback = clip(&wrapped_text(&t).replace('\n', " "), 200);
                 }
             }
         }
         if !s.cwd.is_empty() && !s.first_prompt.is_empty() {
             break;
         }
+    }
+
+    if s.first_prompt.is_empty() {
+        s.first_prompt = fallback;
     }
 
     let mut open_tools: Vec<(String, String, String)> = Vec::new();
@@ -175,6 +208,13 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
             "summary" => {
                 if let Some(t) = v.get("summary").and_then(Value::as_str) {
                     s.summary = clip(t, 160);
+                }
+            }
+            "ai-title" => {
+                if let Some(t) = v.get("aiTitle").or_else(|| v.get("title")).and_then(Value::as_str) {
+                    if s.custom_title.is_empty() {
+                        s.summary = clip(t, 160);
+                    }
                 }
             }
             "custom-title" => {
@@ -272,9 +312,123 @@ pub fn cc_sessions(days: Option<u64>, limit: Option<usize>) -> Result<Vec<CcSess
     Ok(files.iter().filter_map(|(_, p)| parse_session(p)).filter(|s| !s.first_prompt.is_empty() || !s.last_text.is_empty()).collect())
 }
 
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CcTurn {
+    pub role: String,
+    pub text: String,
+    pub tools: Vec<String>,
+    pub timestamp: String,
+}
+
+/// The visible conversation of one session (last ~2 MB): what was said, plus tool calls in between.
+#[tauri::command]
+pub fn cc_transcript(file: String) -> Result<Vec<CcTurn>, String> {
+    let path = Path::new(&file);
+    let ok_dir = config_dirs().iter().any(|d| path.starts_with(d.join("projects")));
+    if !ok_dir || path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        return Err("Not a Claude Code transcript".into());
+    }
+    let mut out: Vec<CcTurn> = Vec::new();
+    for line in read_range(path, true, 2 * 1024 * 1024).lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if (kind != "user" && kind != "assistant") || v.get("isSidechain") == Some(&Value::Bool(true)) {
+            continue;
+        }
+        let content = v.pointer("/message/content").cloned().unwrap_or(Value::Null);
+        let ts = v.get("timestamp").and_then(Value::as_str).unwrap_or("").to_string();
+        if kind == "user" {
+            if is_tool_result(&content) {
+                continue;
+            }
+            let t = content_text(&content);
+            let text = if is_meta_prompt(&t) { wrapped_text(&t) } else { t };
+            if text.trim().is_empty() {
+                continue;
+            }
+            out.push(CcTurn { role: "user".into(), text, tools: vec![], timestamp: ts });
+        } else {
+            let text = content_text(&content);
+            let tools: Vec<String> = content
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+                        .map(|b| {
+                            let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
+                            let sum = summarize_tool_input(name, b.get("input").unwrap_or(&Value::Null));
+                            if sum.is_empty() { name.to_string() } else { format!("{name}: {}", clip(&sum, 120)) }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // Merge consecutive assistant entries (Claude Code writes one per content block).
+            if let Some(last) = out.last_mut().filter(|l| l.role == "assistant") {
+                if !text.trim().is_empty() {
+                    if !last.text.is_empty() {
+                        last.text.push_str("\n\n");
+                    }
+                    last.text.push_str(&text);
+                }
+                last.tools.extend(tools);
+                last.timestamp = ts;
+                continue;
+            }
+            out.push(CcTurn { role: "assistant".into(), text, tools, timestamp: ts });
+        }
+    }
+    let n = out.len();
+    Ok(out.into_iter().skip(n.saturating_sub(200)).collect())
+}
+
+/// Open a terminal window in `cwd` running `claude --resume <id>`.
+#[tauri::command]
+pub fn cc_open_terminal(cwd: String, session_id: String, custom_path: Option<String>) -> Result<(), String> {
+    if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Bad session id".into());
+    }
+    if !Path::new(&cwd).is_dir() {
+        return Err(format!("Folder not found: {cwd}"));
+    }
+    let bin = custom_path.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "claude".into());
+    let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let cmd = format!("cd {} && {} --resume {}", sq(&cwd), sq(&bin), session_id);
+    #[cfg(target_os = "macos")]
+    {
+        let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("tell application \"Terminal\"\n  activate\n  do script \"{esc}\"\nend tell");
+        std::process::Command::new("osascript").arg("-e").arg(script).spawn().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let wcmd = format!("cd /d \"{}\" && \"{}\" --resume {}", cwd, bin.trim_matches('\''), session_id);
+        std::process::Command::new("cmd").args(["/c", "start", "cmd", "/k", &wcmd]).spawn().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let full = format!("{cmd}; exec $SHELL");
+        for (term, flag) in [("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")] {
+            if std::process::Command::new(term).arg(flag).args(["sh", "-c", &full]).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        Err("No terminal app found".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_text_finds_the_message() {
+        let t = r#"<wake reason="mention"><thread><message from="human" id="x">fix the login bug</message></thread></wake>"#;
+        assert_eq!(wrapped_text(t), "fix the login bug");
+        assert_eq!(wrapped_text("<session-context>stuff</session-context>"), "");
+    }
 
     #[test]
     fn parses_transcript() {

@@ -96,6 +96,8 @@ pub fn run() {
             fs_tools::fs_search,
             fs_tools::fs_write,
             cc_sessions::cc_sessions,
+            cc_sessions::cc_transcript,
+            cc_sessions::cc_open_terminal,
             cc_run::cc_detect,
             cc_run::cc_run,
             cc_run::cc_cancel,

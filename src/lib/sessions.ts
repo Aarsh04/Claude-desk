@@ -90,7 +90,8 @@ export async function handoffSession(s: CcSession, title: string, customPath?: s
 
 /** Display title: custom title, summary, or first prompt; hand-off sessions show the original's title. */
 export function sessionTitle(s: CcSession): string {
-  const raw = s.customTitle || s.summary || s.firstPrompt || "(untitled)";
+  const firstLine = (t: string) => t.replace(/[*_`#>]/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const raw = s.customTitle || s.summary || s.firstPrompt || (s.lastText ? `${folderOf(s.cwd)}: ${firstLine(s.lastText).slice(0, 70)}` : "(untitled)");
   const m = /^Hand-off brief from the previous session "([^"]+)"/.exec(raw);
   return m ? `${m[1]} ↪ continued` : raw;
 }

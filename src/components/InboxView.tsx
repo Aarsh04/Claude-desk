@@ -4,7 +4,8 @@ import { db } from "../lib/db";
 import { useUI } from "../lib/store";
 import { folderOf } from "../lib/sessions";
 import { isUrgent, resumeCommand, type NeedItem } from "../lib/needs";
-import { useNeeds } from "../lib/useCcSessions";
+import { useDismissed, useNeeds } from "../lib/useCcSessions";
+import { useSettings } from "../lib/settings";
 
 function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -28,6 +29,17 @@ export function InboxView() {
   const { items, error, loaded, now } = useNeeds(titles);
   const notify = useUI((s) => s.notify);
   const openChat = useUI((s) => s.openChat);
+  const setScope = useUI((s) => s.setScope);
+  const dismiss = useDismissed((s) => s.dismiss);
+  const claudePath = useSettings((s) => s.claudePath);
+  const openTerminal = async (cwd: string, sessionId: string) => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("cc_open_terminal", { cwd, sessionId, customPath: claudePath || null });
+    } catch (e) {
+      notify(String(e));
+    }
+  };
 
   const copy = (text: string) => {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -47,7 +59,7 @@ export function InboxView() {
       <header className="sessions-head">
         <div>
           <h1>Needs you</h1>
-          <div className="muted small">Claude Code sessions and chats waiting on you, oldest first. Refreshed every few seconds.</div>
+          <div className="muted small">Claude Code sessions and chats waiting on you, oldest first. Click one to read it and reply. Finished sessions drop off after 3 hours.</div>
         </div>
       </header>
       {error && <div className="error-box">{error}</div>}
@@ -56,7 +68,17 @@ export function InboxView() {
         {items.map((it) => {
           const st = it.kind === "chat" ? (it.approval ? "blocked" : "working") : it.kind;
           return (
-            <div key={it.key} className={`sess-card st-${st} needs-card`} role={it.kind === "chat" ? "button" : undefined} onClick={it.kind === "chat" ? () => openChat(it.chatId) : undefined}>
+            <div
+              key={it.key}
+              className={`sess-card st-${st} needs-card`}
+              role="button"
+              title="Open"
+              onClick={() =>
+                it.kind === "chat"
+                  ? openChat(it.chatId)
+                  : setScope({ kind: "cc", id: it.session.id, file: it.session.file, cwd: it.session.cwd, title: it.title, from: "needs" })
+              }
+            >
               <div className="sess-top">
                 <span className={`sess-state st-${st}`}>{it.kind === "chat" && it.approval ? "Approve edit" : LABEL[it.kind]}</span>
                 <span className="muted small">waiting {ago(now - it.since)}</span>
@@ -80,8 +102,16 @@ export function InboxView() {
                   ) : (
                     it.session.lastText && <div className="sess-last">{it.session.lastText}</div>
                   )}
-                  <div className="sess-foot">
+                  <div className="sess-foot" onClick={(e) => e.stopPropagation()}>
                     <span className="grow" />
+                    <button className="link-btn" onClick={() => openTerminal(it.session.cwd, it.session.id)}>
+                      Open in Terminal
+                    </button>
+                    {it.kind === "reply" && (
+                      <button className="link-btn" title="Hide until this session changes" onClick={() => dismiss(it.session.id, it.session.modifiedMs)}>
+                        Dismiss
+                      </button>
+                    )}
                     <button className="link-btn" title={resumeCommand(it.session)} onClick={() => copy(resumeCommand(it.session))}>
                       Copy resume command
                     </button>
