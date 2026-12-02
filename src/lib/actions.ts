@@ -37,6 +37,19 @@ export async function createChat(opts: { projectId: string | null; folderId?: st
   return chat.id;
 }
 
+/** Messages Claude still sees: everything after the chat's context floor (all of them if there is none). Pure. */
+export function liveHistory(messages: Message[], floor?: Chat["contextFloor"]): Message[] {
+  if (!floor) return messages;
+  const i = messages.findIndex((m) => m.id === floor.afterMessageId);
+  return i < 0 ? messages : messages.slice(i + 1);
+}
+
+/** The hand-off brief, added to the system prompt after a seamless hand-off. */
+export const floorInstructions = (floor?: Chat["contextFloor"]) =>
+  floor
+    ? `<earlier_in_this_chat>\nThis conversation continues from earlier messages that were summarized to keep context small. Summary:\n${floor.brief}\n</earlier_in_this_chat>`
+    : "";
+
 /** Run one assistant turn for the chat's current history. */
 const starting = new Set<string>();
 
@@ -58,7 +71,9 @@ async function runTurnInner(chatId: string) {
   if (!chat) return;
   const project = chat.projectId ? await db.projects.get(chat.projectId) : null;
   const files = chat.projectId ? await db.files.where("projectId").equals(chat.projectId).toArray() : [];
-  const history = await chatMessages(chatId);
+  const fullHistory = await chatMessages(chatId);
+  const floorIdx = chat.contextFloor ? fullHistory.findIndex((m) => m.id === chat.contextFloor!.afterMessageId) : -1;
+  const history = liveHistory(fullHistory, chat.contextFloor);
 
   const abort = new AbortController();
   ui.setLive(chatId, { text: "", thinking: "", status: "Connecting…", abort });
@@ -80,7 +95,7 @@ async function runTurnInner(chatId: string) {
         globalInstructions: settings.globalInstructions,
         project,
         projectFiles: files,
-        chatInstructions: chat.chatInstructions,
+        chatInstructions: [chat.chatInstructions, floorInstructions(floorIdx >= 0 ? chat.contextFloor : undefined)].filter(Boolean).join("\n\n"),
         folder,
       });
     if (planner && chat.projectId) {
@@ -183,9 +198,9 @@ async function runTurnInner(chatId: string) {
       if (asks.length) void import("./orchestraRun").then((m) => asks.forEach((a) => m.askWorker(pid, a.name, a.question)));
     }
 
-    const isFirstReply = history.filter((m) => m.role === "assistant").length === 0;
+    const isFirstReply = fullHistory.filter((m) => m.role === "assistant").length === 0;
     if (settings.autoTitle && isFirstReply && chat.title === "New chat") {
-      const firstUser = history.find((m) => m.role === "user")?.text ?? "";
+      const firstUser = fullHistory.find((m) => m.role === "user")?.text ?? "";
       (usingClaudeCode() ? ccTitle(firstUser, result.text, settings.claudePath) : generateTitle(settings.apiKey, firstUser, result.text)).then((title) => {
         if (title) db.chats.update(chatId, { title });
       });
@@ -292,19 +307,25 @@ export async function handoff(chatId: string): Promise<string | null> {
   if (!chat || ui.live[chatId]) return null;
   const project = chat.projectId ? await db.projects.get(chat.projectId) : null;
   const files = chat.projectId ? await db.files.where("projectId").equals(chat.projectId).toArray() : [];
-  const history = await chatMessages(chatId);
+  const all = await chatMessages(chatId);
+  const history = liveHistory(all, chat.contextFloor);
+  const last = all[all.length - 1];
+  if (!last || !history.length) return chatId;
   const abort = new AbortController();
-  ui.setLive(chatId, { text: "", thinking: "", status: "Writing a hand-off brief…", abort });
+  ui.setLive(chatId, { text: "", thinking: "", status: "Refreshing context…", abort });
   try {
-    const system = buildSystem({ globalInstructions: settings.globalInstructions, project, projectFiles: files, chatInstructions: chat.chatInstructions });
+    const system = buildSystem({
+      globalInstructions: settings.globalInstructions,
+      project,
+      projectFiles: files,
+      chatInstructions: [chat.chatInstructions, floorInstructions(chat.contextFloor)].filter(Boolean).join("\n\n"),
+    });
     const withAsk: Message[] = [...history, { id: "handoff", chatId, role: "user", text: HANDOFF_PROMPT, createdAt: Date.now() }];
-    const onText = (t: string) => useUI.getState().setLive(chatId, { text: t });
     const result: StreamResult & Partial<CcResult> = usingClaudeCode()
       ? await ccStreamReply({
           plan: planCcTurn({ system: system[0].text, history: withAsk, projectFiles: files, model: chat.model, effort: "medium", webSearch: false }),
           customPath: settings.claudePath,
           signal: abort.signal,
-          onText,
         })
       : await streamReply({
           apiKey: settings.apiKey,
@@ -314,40 +335,16 @@ export async function handoff(chatId: string): Promise<string | null> {
           system,
           messages: buildMessages(withAsk, files),
           signal: abort.signal,
-          onText,
         });
     if (!result.text.trim()) throw new Error("Claude returned an empty brief.");
-    const now = Date.now();
-    const newId = uid();
-    await db.chats.add({
-      ...chat,
-      id: newId,
-      title: `${chat.title} (cont.)`,
-      pinned: false,
-      chatInstructions:
-        `${chat.chatInstructions ? `${chat.chatInstructions}\n\n` : ""}` +
-        `<handoff_from_previous_chat title="${chat.title.replace(/"/g, "'")}">\n${result.text.trim()}\n</handoff_from_previous_chat>`,
-      forkedFrom: { chatId, messageId: history[history.length - 1]?.id ?? "" },
-      createdAt: now,
-      updatedAt: now,
+    // Same chat, fresh session: later turns send the brief instead of everything above this point.
+    const sessions = [...(chat.contextFloor?.sessions ?? []), ...(chat.cc?.sessionId ? [chat.cc.sessionId] : [])];
+    await db.chats.update(chatId, {
+      contextFloor: { afterMessageId: last.id, brief: result.text.trim(), at: Date.now(), sessions },
+      cc: undefined,
+      updatedAt: Date.now(),
     });
-    // Record the cost of the brief on the old chat so spend stays accurate.
-    await db.messages.add({
-      id: uid(),
-      chatId,
-      role: "assistant",
-      text: `**Hand-off brief** (continued in a new chat)\n\n${result.text}`,
-      model: result.model,
-      usage: result.usage,
-      costUsd: result.costUsd,
-      createdAt: now,
-    });
-    // A planner hand-off: the new chat becomes the project's planner.
-    if (chat.orchestraRole === "planner" && project?.orchestra?.plannerChatId === chatId) {
-      await db.chats.update(newId, { cc: undefined, pinned: true });
-      await db.projects.update(project.id, { orchestra: { ...project.orchestra, plannerChatId: newId } });
-    }
-    return newId;
+    return chatId;
   } catch (e) {
     useUI.getState().notify(describeError(e));
     return null;
@@ -357,7 +354,8 @@ export async function handoff(chatId: string): Promise<string | null> {
 }
 
 /** Tokens the last turn sent as input: a good proxy for how full the context is. */
-export function contextSize(messages: Message[]): number {
+export function contextSize(messages: Message[], floor?: Chat["contextFloor"]): number {
+  messages = liveHistory(messages, floor);
   for (let i = messages.length - 1; i >= 0; i--) {
     const u = messages[i].usage;
     if (u) return u.input + u.cacheRead + u.cacheWrite + u.output;

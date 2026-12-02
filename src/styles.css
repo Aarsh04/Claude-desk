@@ -384,3 +384,5 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .proj-tag:hover { background: rgba(217,119,87,0.25); }
 .cloud-known { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .warn-text { color: #d97706; }
+.ctx-divider { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--muted); font-size: 11px; cursor: help; }
+.ctx-divider::before, .ctx-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }

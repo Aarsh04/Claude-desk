@@ -148,3 +148,18 @@ describe("saved Claude Code sessions", () => {
     expect(planCcTurn({ ...base, history: h }).args).toContain("--no-session-persistence");
   });
 });
+
+import { liveHistory, contextSize } from "../src/lib/actions";
+describe("seamless hand-off", () => {
+  const msg = (id: string, role: "user" | "assistant", usage?: number): Message => ({ id, chatId: "c", role, text: id, createdAt: 0, ...(usage ? { usage: { input: usage, output: 0, cacheRead: 0, cacheWrite: 0 } } : {}) });
+  const all = [msg("u1", "user"), msg("a1", "assistant", 150_000), msg("u2", "user"), msg("a2", "assistant", 3_000)];
+  it("sends only messages after the floor", () => {
+    expect(liveHistory(all, { afterMessageId: "a1", brief: "b", at: 0 }).map((m) => m.id)).toEqual(["u2", "a2"]);
+    expect(liveHistory(all, { afterMessageId: "gone", brief: "b", at: 0 })).toHaveLength(4);
+    expect(liveHistory(all)).toHaveLength(4);
+  });
+  it("resets the context meter after a hand-off", () => {
+    expect(contextSize(all.slice(0, 2), { afterMessageId: "a1", brief: "b", at: 0 })).toBe(0);
+    expect(contextSize(all, { afterMessageId: "a1", brief: "b", at: 0 })).toBe(3_000);
+  });
+});

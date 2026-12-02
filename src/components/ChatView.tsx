@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { usingClaudeCode, contextSize, editAndResend, handoff, regenerate, regenerateWith, retry, sendMessage, stop } from "../lib/actions";
 import { chatMessages, db, deleteChat, forkChat, uid } from "../lib/db";
@@ -84,14 +84,11 @@ export function ChatView({ chat }: { chat: Chat }) {
     await saveText(`${slugify(chat.title)}.md`, chatToMarkdown(chat, messages));
   };
 
-  const ctx = contextSize(messages);
+  const ctx = contextSize(messages, chat.contextFloor);
   const ctxPct = Math.min(100, (ctx / CONTEXT_WINDOW) * 100);
   const doHandoff = async () => {
     const id = await handoff(chat.id);
-    if (id) {
-      ui().openChat(id);
-      ui().notify("Continued in a new chat with a hand-off brief");
-    }
+    if (id) ui().notify("Context refreshed. Same chat, fresh session.");
   };
 
   const last = messages[messages.length - 1];
@@ -313,8 +310,20 @@ export function ChatView({ chat }: { chat: Chat }) {
           </div>
         )}
         {messages.map((m) => (
-          <MessageView key={m.id} m={m} chat={chat} busy={!!live} showThinking={showThinking} />
+          <Fragment key={m.id}>
+            <MessageView m={m} chat={chat} busy={!!live} showThinking={showThinking} />
+            {chat.contextFloor?.afterMessageId === m.id && m.id !== messages[messages.length - 1]?.id && (
+              <div className="ctx-divider" title={`Summary Claude carries forward:\n\n${chat.contextFloor.brief}`}>
+                <span>Context refreshed</span>
+              </div>
+            )}
+          </Fragment>
         ))}
+        {chat.contextFloor && chat.contextFloor.afterMessageId === messages[messages.length - 1]?.id && (
+          <div className="ctx-divider" title={`Summary Claude carries forward:\n\n${chat.contextFloor.brief}`}>
+            <span>Context refreshed</span>
+          </div>
+        )}
         {live && (
           <div className="msg assistant">
             <div className="msg-who">Claude · {modelInfo(chat.model).label}</div>

@@ -75,6 +75,11 @@ export interface Chat {
   forkedFrom?: { chatId: string; messageId: string };
   /** The Claude Code session this chat is saved into (Claude Code backend). */
   cc?: { sessionId: string; synced: number; cwd: string };
+  /**
+   * Seamless hand-off: messages up to and including `afterMessageId` are no longer sent to Claude;
+   * `brief` (a summary of them) is sent instead, in a fresh Claude Code session. The chat still shows everything.
+   */
+  contextFloor?: { afterMessageId: string; brief: string; at: number; sessions?: string[] };
   /** Project mode: this chat is the project's planner. */
   orchestraRole?: "planner";
   archived?: boolean;
