@@ -4,6 +4,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { ProjectPanel } from "./components/ProjectPanel";
 import { ProjectHome } from "./components/ProjectHome";
+import { SessionsView } from "./components/SessionsView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { createChat } from "./lib/actions";
@@ -73,7 +74,7 @@ export default function App() {
     <div className={`app ${sidebarOpen ? "" : "no-sidebar"}`}>
       {sidebarOpen && <Sidebar />}
       <main className="main">
-        {chat ? <ChatView chat={chat} /> : <ProjectHome />}
+        {chat ? <ChatView chat={chat} /> : scope.kind === "sessions" ? <SessionsView /> : <ProjectHome />}
       </main>
       {projectPanel && projectId && <ProjectPanel projectId={projectId} />}
       {paletteOpen && <CommandPalette />}

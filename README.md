@@ -35,6 +35,13 @@ Tauri 2 (Rust shell, tiny binary) + React/TypeScript. Everything is stored local
 - A **context meter** in every chat. Past 150k tokens it offers **Hand off to new chat**: Claude writes a brief (goal, decisions, state, next step) and a fresh chat starts with it, so you keep going without the slow, expensive long context. Also in the chat ⋯ menu any time.
 - **Save to project** on any reply turns it into a project knowledge file, so every future chat in that project knows it.
 
+**Claude Code sessions dashboard**
+- One screen for every Claude Code session on this computer (read live from `~/.claude/projects`, refreshed every few seconds).
+- Each card shows state (**Working**, **Needs you** when a tool call is waiting on permission, **Your turn** when Claude finished), folder, git branch, model, the last message, and a context meter.
+- Group by state, by feature (titles like `Feature: task` group under "Feature"), or by folder.
+- **Hand off to a fresh session**: forks the session to write a brief (the original is untouched), starts a new session in the same folder seeded with it, and copies `claude --resume <id>` for you.
+- Copy the resume command or open the folder from any card.
+
 **Find**
 - **Ctrl/Cmd+K** searches every chat's title and messages. Words are ANDed, `"exact phrase"` works, `#tag` filters. Picking a hit jumps to that exact message.
 
@@ -98,4 +105,4 @@ Notes on the API usage:
 ## Ideas for next
 
 - Full-text index (SQLite FTS) once history gets large.
-- Mission control for Claude Code sessions, if a usable API for them is available.
+- Cloud (claude.ai/code) sessions in the dashboard, if a usable API for them becomes available.

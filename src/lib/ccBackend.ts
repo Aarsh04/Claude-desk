@@ -131,6 +131,7 @@ export interface CcStreamOptions {
 }
 
 export interface CcResult extends StreamResult {
+  sessionId: string;
   toolLog: string[];
   /** What the turn would have cost on the API; not billed on a plan. */
   equivalentCostUsd: number;
@@ -170,6 +171,7 @@ export function createCcParser(cb: Pick<CcStreamOptions, "onText" | "onThinking"
     stopReason: null as string | null,
     result: null as Ev | null,
     exit: null as { code: number; stderr: string } | null,
+    sessionId: "",
     sources: [] as { url: string; title: string }[],
   };
   const feed = (line: string) => {
@@ -180,6 +182,7 @@ export function createCcParser(cb: Pick<CcStreamOptions, "onText" | "onThinking"
       return;
     }
     if (ev.parent_tool_use_id) return; // sub-agent chatter
+    if (typeof ev.session_id === "string" && !st.sessionId) st.sessionId = ev.session_id;
     if (ev.type === "__exit") st.exit = { code: ev.code, stderr: ev.stderr ?? "" };
     else if (ev.type === "system" && ev.subtype === "init") {
       st.model = ev.model ?? st.model;
@@ -277,6 +280,7 @@ export async function ccStreamReply(o: CcStreamOptions): Promise<CcResult> {
     model: st.model,
     sources: st.sources,
     toolLog: st.toolLog,
+    sessionId: String(r.session_id ?? st.sessionId),
   };
 }
 

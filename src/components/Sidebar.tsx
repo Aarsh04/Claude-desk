@@ -258,7 +258,7 @@ export function Sidebar() {
     ui().set({ projectPanel: true });
   };
 
-  const scopeName = scope.kind === "inbox" ? "Inbox" : projects.find((p) => p.id === projectId)?.name ?? "Project";
+  const scopeName = scope.kind === "project" ? projects.find((p) => p.id === projectId)?.name ?? "Project" : "Inbox";
 
   return (
     <aside className="sidebar">
@@ -278,6 +278,17 @@ export function Sidebar() {
         <button className="btn" title="Search everything (Ctrl+K)" onClick={() => ui().set({ paletteOpen: true })}>
           ⌕
         </button>
+      </div>
+
+      <div className="side-section">
+        <div
+          className={`row project-row ${scope.kind === "sessions" ? "active" : ""}`}
+          onClick={() => ui().setScope({ kind: "sessions" })}
+          title="Every Claude Code session on this computer: what's working, what needs you, context size"
+        >
+          <span className="cc-icon">⌘</span>
+          <span className="row-label">Claude Code sessions</span>
+        </div>
       </div>
 
       <div className="side-section">

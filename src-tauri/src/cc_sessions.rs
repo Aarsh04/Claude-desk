@@ -91,7 +91,8 @@ fn clip(s: &str, n: usize) -> String {
 /// Prompts Claude Code injects that aren't what the user typed.
 fn is_meta_prompt(t: &str) -> bool {
     let t = t.trim_start();
-    t.is_empty() || t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("Caveat:") || t.starts_with("<system-reminder>")
+    // Anything wrapped in a tag (<command-…>, <system-reminder>, injected context) wasn't typed by the user.
+    t.is_empty() || t.starts_with('<') || t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("Caveat:") || t.starts_with("<system-reminder>")
 }
 
 pub fn parse_session(path: &Path) -> Option<CcSession> {
