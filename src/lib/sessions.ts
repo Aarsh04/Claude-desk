@@ -12,6 +12,8 @@ export interface CcSession {
   lastText: string;
   lastStopReason: string;
   pendingTool: string;
+  /** The question/plan for AskUserQuestion/ExitPlanMode, else a short summary of the pending tool's input. */
+  pendingInput?: string;
   contextTokens: number;
   outputTokensTotal: number;
   model: string;

@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { buildNeeds, newlyBlocked, resumeCommand } from "../src/lib/needs";
+import type { CcSession } from "../src/lib/sessions";
+
+const base: CcSession = {
+  id: "s", file: "", cwd: "/work/app", gitBranch: "", modifiedMs: 0, firstPrompt: "Fix it", summary: "", customTitle: "",
+  lastRole: "assistant", lastText: "Done?", lastStopReason: "end_turn", pendingTool: "", contextTokens: 0, outputTokensTotal: 0, model: "",
+};
+const NOW = 10_000_000;
+
+describe("buildNeeds", () => {
+  it("lists blocked, reply and chats oldest first and drops working/idle", () => {
+    const blocked = { ...base, id: "b", modifiedMs: NOW - 600_000, pendingTool: "Bash", pendingInput: "rm -rf x", lastStopReason: "tool_use" };
+    const reply = { ...base, id: "r", modifiedMs: NOW - 60_000 };
+    const working = { ...base, id: "w", modifiedMs: NOW - 1_000, lastRole: "tool", lastStopReason: "tool_use" };
+    const idle = { ...base, id: "i", modifiedMs: NOW - 3 * 86_400_000 };
+    const items = buildNeeds([reply, working, idle, blocked], [{ chatId: "c", title: "Chat", since: NOW - 120_000, detail: "x", approval: true }], NOW);
+    expect(items.map((i) => i.key)).toEqual(["cc:b", "chat:c", "cc:r"]);
+  });
+  it("detects newly blocked sessions", () => {
+    const b = { ...base, id: "b", modifiedMs: NOW - 600_000, pendingTool: "Bash" };
+    expect(newlyBlocked(new Set(), [b], NOW).map((s) => s.id)).toEqual(["b"]);
+    expect(newlyBlocked(new Set(["b"]), [b], NOW)).toEqual([]);
+  });
+  it("quotes paths in the resume command", () => {
+    expect(resumeCommand({ ...base, cwd: "/my dir", id: "x" })).toBe('cd "/my dir" && claude --resume x');
+  });
+});
