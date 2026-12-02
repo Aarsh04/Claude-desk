@@ -106,3 +106,28 @@ Notes on the API usage:
 
 - Full-text index (SQLite FTS) once history gets large.
 - Cloud (claude.ai/code) sessions in the dashboard, if a usable API for them becomes available.
+
+## Locks
+
+Parallel Claude Code sessions often fight over Android emulators (`emulator-5554`, `emulator-5556`) and the
+Charles (`charles:8888`) / mitmproxy (`mitmproxy:8080`) proxy. The **Locks** panel in the sidebar shows who holds
+each one, plus a live probe (is the port listening, does `adb devices` list the emulator). Locks live in
+`~/.claude-desk/locks.json` and expire (default 120 minutes).
+
+Sessions can claim from the shell with `scripts/desk-lock` (needs `python3`; put it on your `PATH`):
+
+```sh
+desk-lock claim emulator-5554 "Feature: checkout" "running UI tests" 60   # exits 1 if someone else holds it
+desk-lock release emulator-5554
+desk-lock list
+```
+
+Snippet for `CLAUDE.md`:
+
+```md
+## Shared resources
+Before using an Android emulator or the Charles/mitmproxy proxy, run
+`desk-lock claim <resource> "<this session's task>"` (resources: emulator-5554, emulator-5556,
+charles:8888, mitmproxy:8080). If it exits 1, pick another resource or wait; never use one held
+by someone else. Run `desk-lock release <resource>` as soon as you are done.
+```

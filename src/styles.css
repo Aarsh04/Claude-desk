@@ -310,3 +310,16 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .sess-foot { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
 .sess-foot .ctx { margin: 0; }
 .sess-handoff { font-size: 12px; color: var(--muted); word-break: break-all; }
+
+/* Locks panel */
+.locks-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.locks-form input { flex: 1 1 160px; min-width: 0; }
+.locks-error { color: #d9534f; margin-bottom: 8px; font-size: 13px; }
+.locks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.lock-card { border: 1px solid var(--border, #8884); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.lock-card.held { border-left: 4px solid #e0a030; }
+.lock-card.free { border-left: 4px solid #3aa55d; }
+.lock-title { display: flex; justify-content: space-between; align-items: center; }
+.lock-badge { font-size: 11px; text-transform: uppercase; opacity: 0.7; }
+.lock-actions { margin-top: auto; }
+.lock-card .mono { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
