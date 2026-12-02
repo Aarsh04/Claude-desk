@@ -13,7 +13,7 @@ import { Modal, useConfirm } from "./ui";
 export function SettingsModal() {
   const s = useSettings();
   const close = () => useUI.getState().set({ settingsOpen: false });
-  const [tab, setTab] = useState<"general" | "prompts" | "data">("general");
+  const [tab, setTab] = useState<"general" | "prompts" | "connectors" | "data">("general");
   const [keyDraft, setKeyDraft] = useState(s.apiKey);
   const [testing, setTesting] = useState<string | null>(null);
 
@@ -32,9 +32,9 @@ export function SettingsModal() {
   return (
     <Modal title="Settings" onClose={close} wide>
       <div className="tabs">
-        {(["general", "prompts", "data"] as const).map((t) => (
+        {(["general", "prompts", "connectors", "data"] as const).map((t) => (
           <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
-            {t === "general" ? "General" : t === "prompts" ? "Saved prompts" : "Data"}
+            {{ general: "General", prompts: "Saved prompts", connectors: "Connectors", data: "Data" }[t]}
           </button>
         ))}
       </div>
@@ -122,6 +122,7 @@ export function SettingsModal() {
       )}
 
       {tab === "prompts" && <PromptsTab />}
+      {tab === "connectors" && <ConnectorsTab />}
       {tab === "data" && <DataTab />}
     </Modal>
   );
@@ -248,6 +249,53 @@ function DataTab() {
             }
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+function ConnectorsTab() {
+  const servers = useSettings((s) => s.mcpServers);
+  const update = useSettings((s) => s.update);
+  const [draft, setDraft] = useState({ name: "", url: "", token: "" });
+  const confirm = useConfirm();
+  const add = () => {
+    if (!draft.name.trim() || !/^https:\/\//.test(draft.url.trim())) return;
+    update({ mcpServers: [...servers, { id: uid(), name: draft.name.trim(), url: draft.url.trim(), token: draft.token.trim() || undefined }] });
+    setDraft({ name: "", url: "", token: "" });
+  };
+  return (
+    <div className="form">
+      <p className="muted small">
+        Remote MCP servers Claude can call during a chat, through the API's MCP connector. Turn them on per chat with the 🔌 Tools button,
+        or per project for new chats. Servers must be reachable over HTTPS from Anthropic's side. Tokens are stored on this computer.
+      </p>
+      {servers.map((m) => (
+        <div key={m.id} className="mcp-row">
+          <input className="text-input" value={m.name} onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, name: e.target.value } : x)) })} />
+          <input className="text-input" value={m.url} onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, url: e.target.value } : x)) })} />
+          <input
+            className="text-input"
+            type="password"
+            placeholder="Bearer token (optional)"
+            value={m.token ?? ""}
+            onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, token: e.target.value || undefined } : x)) })}
+          />
+          <button
+            className={`btn small ${confirm.armed === m.id ? "danger" : ""}`}
+            onClick={() => confirm.ask(m.id, () => update({ mcpServers: servers.filter((x) => x.id !== m.id) }))}
+          >
+            {confirm.armed === m.id ? "Sure?" : "Remove"}
+          </button>
+        </div>
+      ))}
+      <div className="mcp-row">
+        <input className="text-input" placeholder="Name, e.g. github" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <input className="text-input" placeholder="https://…/mcp" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
+        <input className="text-input" type="password" placeholder="Bearer token (optional)" value={draft.token} onChange={(e) => setDraft({ ...draft, token: e.target.value })} />
+        <button className="btn primary small" onClick={add} disabled={!draft.name.trim() || !/^https:\/\//.test(draft.url.trim())}>
+          Add
+        </button>
       </div>
     </div>
   );

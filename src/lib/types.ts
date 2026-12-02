@@ -11,6 +11,8 @@ export interface Project {
   color: string;
   /** Default model for new chats in this project (falls back to global default). */
   defaultModel?: string;
+  /** MCP servers switched on for new chats in this project. */
+  mcpServers?: string[];
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -56,6 +58,8 @@ export interface Chat {
   model: string;
   effort: Effort;
   webSearch: boolean;
+  /** Ids of MCP servers (from Settings) this chat may use. */
+  mcpServers?: string[];
   /** Extra per-chat instructions appended after the project instructions. */
   chatInstructions?: string;
   forkedFrom?: { chatId: string; messageId: string };
@@ -112,4 +116,13 @@ export interface PromptSnippet {
   name: string;
   body: string;
   createdAt: number;
+}
+
+/** A remote MCP server Claude can call through the API's MCP connector. */
+export interface McpServer {
+  id: string;
+  name: string;
+  url: string;
+  /** OAuth bearer token, if the server needs one. */
+  token?: string;
 }

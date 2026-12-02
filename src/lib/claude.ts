@@ -138,6 +138,8 @@ export interface StreamOptions {
   model: string;
   effort: Effort;
   webSearch: boolean;
+  /** Remote MCP servers to expose as tools. */
+  mcp?: { name: string; url: string; token?: string }[];
   system: Anthropic.Beta.BetaTextBlockParam[];
   messages: MsgParam[];
   signal?: AbortSignal;
@@ -157,6 +159,21 @@ export interface StreamResult {
   sources: { url: string; title: string }[];
 }
 
+/** MCP server names must be simple identifiers. */
+export function mcpName(name: string): string {
+  return name.trim().replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64) || "server";
+}
+
+/** Tool calls in a stored reply, for display. */
+export function toolCalls(blocks: Block[] | undefined): string[] {
+  const out: string[] = [];
+  for (const b of (blocks ?? []) as Array<{ type: string; name?: string; server_name?: string; input?: { query?: string } }>) {
+    if (b.type === "mcp_tool_use") out.push(`${b.server_name}: ${b.name}`);
+    else if (b.type === "server_tool_use") out.push(b.name === "web_search" && b.input?.query ? `search: ${b.input.query}` : b.name ?? "tool");
+  }
+  return out;
+}
+
 /** Convert response blocks into request params we can store and replay. */
 function toParams(content: Anthropic.Beta.BetaContentBlock[]): Block[] {
   // Fallback markers describe routing only; everything else is replayed as-is.
@@ -168,6 +185,16 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
   const tools: Anthropic.Beta.BetaToolUnion[] = o.webSearch
     ? [{ type: "web_search_20260209", name: "web_search", max_uses: 5 } as Anthropic.Beta.BetaToolUnion]
     : [];
+  const mcp = (o.mcp ?? []).map((m) => ({ ...m, name: mcpName(m.name) }));
+  const mcpServers: Anthropic.Beta.BetaRequestMCPServerURLDefinition[] = mcp.map((m) => ({
+    type: "url",
+    name: m.name,
+    url: m.url,
+    ...(m.token ? { authorization_token: m.token } : {}),
+  }));
+  for (const m of mcp) tools.push({ type: "mcp_toolset", mcp_server_name: m.name } as Anthropic.Beta.BetaToolUnion);
+  const betas: Anthropic.Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01"];
+  if (mcp.length) betas.push("mcp-client-2025-11-20");
 
   let messages = [...o.messages];
   const allBlocks: Block[] = [];
@@ -189,16 +216,19 @@ export async function streamReply(o: StreamOptions): Promise<StreamResult> {
         output_config: { effort: o.effort },
         // Opt-in server-side fallback when a model declines on policy grounds.
         fallbacks: "default",
-        betas: ["server-side-fallback-2026-07-01"],
+        betas,
         ...(tools.length ? { tools } : {}),
+        ...(mcpServers.length ? { mcp_servers: mcpServers } : {}),
       },
       { signal: o.signal },
     );
 
     for await (const ev of stream) {
       if (ev.type === "content_block_start") {
-        const t = (ev.content_block as { type: string }).type;
+        const blk = ev.content_block as { type: string; name?: string; server_name?: string };
+        const t = blk.type;
         if (t === "server_tool_use") o.onStatus?.("Searching the web…");
+        else if (t === "mcp_tool_use") o.onStatus?.(`Using ${blk.server_name ?? "tool"}: ${blk.name ?? ""}…`);
         else if (t === "thinking") o.onStatus?.("Thinking…");
         else if (t === "text") o.onStatus?.("");
       } else if (ev.type === "content_block_delta") {

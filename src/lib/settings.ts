@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { DEFAULT_MODEL } from "./models";
-import type { Effort } from "./types";
+import type { Effort, McpServer } from "./types";
 
 export interface Settings {
   apiKey: string;
@@ -12,6 +12,7 @@ export interface Settings {
   showThinking: boolean;
   autoTitle: boolean;
   sendOnEnter: boolean;
+  mcpServers: McpServer[];
 }
 
 const KEY = "claude-desk.settings";
@@ -25,6 +26,7 @@ const defaults: Settings = {
   showThinking: true,
   autoTitle: true,
   sendOnEnter: true,
+  mcpServers: [],
 };
 
 function load(): Settings {

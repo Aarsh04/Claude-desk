@@ -4,6 +4,7 @@ import { db, uid } from "../lib/db";
 import { estimateTokens, formatBytes, readFile } from "../lib/files";
 import { formatCost, formatTokens, MODELS } from "../lib/models";
 import { useUI } from "../lib/store";
+import { useSettings } from "../lib/settings";
 import type { Project } from "../lib/types";
 import { PROJECT_COLORS, useConfirm } from "./ui";
 
@@ -16,7 +17,7 @@ function useProjectField(project: Project | undefined, key: "instructions" | "de
     setV(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      if (project) db.projects.update(project.id, { [key]: next, updatedAt: Date.now() });
+      if (project) db.projects.update(project.id, { [key]: next, updatedAt: Date.now() } as Partial<Project>);
     }, 400);
   };
   return [v, onChange] as const;
@@ -36,6 +37,7 @@ export function ProjectPanel({ projectId }: { projectId: string }) {
   const [preview, setPreview] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const confirm = useConfirm();
+  const mcpAll = useSettings((s) => s.mcpServers);
 
   if (!project) return null;
 
@@ -89,6 +91,30 @@ export function ProjectPanel({ projectId }: { projectId: string }) {
             </option>
           ))}
         </select>
+
+        {mcpAll.length > 0 && (
+          <>
+            <label className="field-label">Connectors for new chats</label>
+            <div className="checks-inline">
+              {mcpAll.map((m) => (
+                <label key={m.id}>
+                  <input
+                    type="checkbox"
+                    checked={!!project.mcpServers?.includes(m.id)}
+                    onChange={(e) =>
+                      db.projects.update(projectId, {
+                        mcpServers: e.target.checked
+                          ? [...(project.mcpServers ?? []), m.id]
+                          : (project.mcpServers ?? []).filter((x) => x !== m.id),
+                      })
+                    }
+                  />{" "}
+                  {m.name}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
 
         <label className="field-label">Color</label>
         <div className="colors">

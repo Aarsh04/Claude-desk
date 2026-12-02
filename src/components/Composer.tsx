@@ -63,7 +63,6 @@ export function Composer({ busy, onSend, onStop, placeholder, autoFocus, draftKe
   };
 
   const submit = () => {
-    if (busy) return;
     if (!text.trim() && !files.length) return;
     onSend(text, files);
     setText("");
@@ -165,13 +164,14 @@ export function Composer({ busy, onSend, onStop, placeholder, autoFocus, draftKe
         />
         <span className="muted small">{sendOnEnter ? "Enter to send, Shift+Enter for newline" : "Ctrl+Enter to send"}</span>
         <span className="grow" />
-        {busy ? (
+        {busy && (
           <button className="btn danger" onClick={onStop}>
             ■ Stop
           </button>
-        ) : (
-          <button className="btn primary" onClick={submit} disabled={!text.trim() && !files.length}>
-            Send ↵
+        )}
+        {(!busy || text.trim() || files.length > 0) && (
+          <button className="btn primary" onClick={submit} disabled={!text.trim() && !files.length} title={busy ? "Sends after the current reply finishes" : undefined}>
+            {busy ? "Queue ↵" : "Send ↵"}
           </button>
         )}
       </div>

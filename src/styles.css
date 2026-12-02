@@ -270,3 +270,7 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .ctx-fill { display: block; height: 100%; background: var(--muted); }
 .ctx-fill.warn { background: var(--accent); }
 .link-btn.accent { color: var(--accent); font-weight: 600; }
+.tool-calls { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.tool-chip { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-row { display: grid; grid-template-columns: 140px 1fr 160px auto; gap: 6px; margin: 6px 0; }
+.checks-inline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }

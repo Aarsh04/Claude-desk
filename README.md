@@ -19,6 +19,9 @@ Everything is stored locally on your machine.
 - **Web search** toggle per chat, with source chips under the reply.
 - **Edit and resend** any of your messages, **regenerate** any reply, **stop** mid-stream (partial text is kept), **retry** after errors.
 - **Fork from here**: copy a chat up to any message into a new chat to try a different direction.
+- **Try another model**: regenerate any reply with a different model in one click.
+- **Queue messages**: keep typing while Claude is answering; the next message is sent as soon as the reply finishes.
+- **Connectors (MCP)**: add remote MCP servers in Settings → Connectors and switch them on per chat (🔌 Tools) or per project. Tool calls show under the reply.
 - Attach files to a single message (drag, paste or 📎), separate from project knowledge.
 - **Per-chat instructions** layered on top of project instructions, which sit on top of **global instructions**.
 - **Saved prompts**: type `/` in the message box to insert one.
@@ -90,4 +93,4 @@ Notes on the API usage:
 
 - Mission control for Claude Code sessions (state, context size, "needs you" inbox) next to these chats.
 - Full-text index (SQLite FTS) once history gets large.
-- MCP connectors and file tools, so chats can act on your local files.
+- Local file tools, so chats can read and edit files in a folder you pick.

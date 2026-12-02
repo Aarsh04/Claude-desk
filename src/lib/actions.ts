@@ -18,6 +18,7 @@ export async function createChat(opts: { projectId: string | null; folderId?: st
     model: project?.defaultModel || s.defaultModel,
     effort: s.defaultEffort,
     webSearch: false,
+    mcpServers: project?.mcpServers ?? [],
     createdAt: now,
     updatedAt: now,
   };
@@ -40,7 +41,7 @@ async function runTurn(chatId: string) {
   ui.setLive(chatId, { text: "", thinking: "", status: "Connecting…", abort });
 
   const msgId = uid();
-  const startedAt = Date.now();
+  const startedAt = Date.now() + 1;
   let partial = "";
   let partialThinking = "";
   try {
@@ -49,6 +50,7 @@ async function runTurn(chatId: string) {
       model: chat.model,
       effort: chat.effort,
       webSearch: chat.webSearch,
+      mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
       system: buildSystem({
         globalInstructions: settings.globalInstructions,
         project,
@@ -79,7 +81,8 @@ async function runTurn(chatId: string) {
       costUsd: result.costUsd,
       stopReason: result.stopReason,
       sources: result.sources.length ? result.sources : undefined,
-      createdAt: Math.max(startedAt, Date.now()),
+      // Ordered by when the turn started, so messages queued while streaming sort after it.
+      createdAt: startedAt,
     };
     if (result.stopReason === "refusal" && !result.text) msg.error = "Claude declined this request.";
     if (result.stopReason === "max_tokens") msg.error = "Reply hit the length limit and was cut off.";
@@ -104,11 +107,14 @@ async function runTurn(chatId: string) {
       thinking: partialThinking || undefined,
       model: chat.model,
       error: err,
-      createdAt: Date.now(),
+      createdAt: startedAt,
     });
   } finally {
     useUI.getState().setLive(chatId, null);
   }
+  // A message queued while this reply streamed: answer it next.
+  const after = await chatMessages(chatId);
+  if (after[after.length - 1]?.role === "user" && !after[after.length - 2]?.error) await runTurn(chatId);
 }
 
 export async function sendMessage(chatId: string, text: string, attachments: MessageAttachment[] = []) {
@@ -128,7 +134,18 @@ export async function sendMessage(chatId: string, text: string, attachments: Mes
     createdAt: now,
   });
   await db.chats.update(chatId, { updatedAt: now });
+  // While a reply is streaming, the message waits and is answered right after it.
+  if (useUI.getState().live[chatId]) {
+    useUI.getState().notify("Queued. Claude will answer it after the current reply.");
+    return;
+  }
   await runTurn(chatId);
+}
+
+/** Switch the chat to another model and regenerate this reply with it. */
+export async function regenerateWith(chatId: string, assistantMessageId: string, model: string) {
+  await db.chats.update(chatId, { model });
+  await regenerate(chatId, assistantMessageId);
 }
 
 /** Delete an assistant reply (and anything after it) and ask again. */

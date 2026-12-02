@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { contextSize, editAndResend, handoff, regenerate, retry, sendMessage, stop } from "../lib/actions";
+import { contextSize, editAndResend, handoff, regenerate, regenerateWith, retry, sendMessage, stop } from "../lib/actions";
 import { chatMessages, db, deleteChat, forkChat, uid } from "../lib/db";
 import { chatToMarkdown, saveText, slugify } from "../lib/exporter";
 import { EFFORTS, formatCost, formatTokens, MODELS, modelInfo } from "../lib/models";
 import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
+import { toolCalls } from "../lib/claude";
 import type { Chat, Effort, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
@@ -21,6 +22,8 @@ export function ChatView({ chat }: { chat: Chat }) {
   const live = useUI((s) => s.live[chat.id]);
   const focusMessageId = useUI((s) => s.focusMessageId);
   const showThinking = useSettings((s) => s.showThinking);
+  const mcpAll = useSettings((s) => s.mcpServers);
+  const mcpOn = mcpAll.filter((m) => chat.mcpServers?.includes(m.id));
   const [editingTitle, setEditingTitle] = useState(false);
   const [showInstr, setShowInstr] = useState(false);
   const [tagDraft, setTagDraft] = useState("");
@@ -136,6 +139,29 @@ export function ChatView({ chat }: { chat: Chat }) {
             title="Let Claude search the web"
           >
             🌐 Web
+          </button>
+          <button
+            className={`toggle ${mcpOn.length ? "on" : ""}`}
+            title="Connectors (MCP servers) this chat can use"
+            onClick={(e) =>
+              mcpAll.length
+                ? menu.open(e, [
+                    ...mcpAll.map((m) => ({
+                      label: `${chat.mcpServers?.includes(m.id) ? "✓" : "  "} ${m.name}`,
+                      onClick: () =>
+                        update({
+                          mcpServers: chat.mcpServers?.includes(m.id)
+                            ? chat.mcpServers.filter((x) => x !== m.id)
+                            : [...(chat.mcpServers ?? []), m.id],
+                        }),
+                    })),
+                    "sep" as const,
+                    { label: "Manage connectors…", onClick: () => ui().set({ settingsOpen: true }) },
+                  ])
+                : (ui().set({ settingsOpen: true }), ui().notify("Add a connector in Settings → Connectors"))
+            }
+          >
+            🔌 {mcpOn.length ? `Tools (${mcpOn.length})` : "Tools"}
           </button>
           <button className={`toggle ${showInstr || chat.chatInstructions ? "on" : ""}`} onClick={() => setShowInstr((v) => !v)} title="Instructions for this chat only">
             ✎ Instructions
@@ -293,6 +319,7 @@ export function ChatView({ chat }: { chat: Chat }) {
 
 function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; busy: boolean; showThinking: boolean }) {
   const [editing, setEditing] = useState(false);
+  const menu = useMenu();
   const [draft, setDraft] = useState(m.text);
   const ui = useUI.getState;
 
@@ -341,6 +368,15 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           )}
         </div>
       ) : null}
+      {m.role === "assistant" && toolCalls(m.blocks).length > 0 && (
+        <div className="tool-calls">
+          {toolCalls(m.blocks).map((t, i) => (
+            <span key={i} className="tool-chip">
+              ⚙ {t}
+            </span>
+          ))}
+        </div>
+      )}
       {showThinking && m.thinking && (
         <details className="thinking">
           <summary>Thought process</summary>
@@ -407,9 +443,27 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
             </button>
           )}
           {m.role === "assistant" && !busy && (
-            <button className="link-btn" onClick={() => regenerate(chat.id, m.id)}>
-              Regenerate
-            </button>
+            <>
+              <button className="link-btn" onClick={() => regenerate(chat.id, m.id)}>
+                Regenerate
+              </button>
+              <button
+                className="link-btn"
+                title="Try this turn with a different model"
+                onClick={(e) =>
+                  menu.open(
+                    e,
+                    MODELS.map((x) => ({
+                      label: `Regenerate with ${x.label}`,
+                      hint: x.id === chat.model ? "current" : undefined,
+                      onClick: () => regenerateWith(chat.id, m.id, x.id),
+                    })),
+                  )
+                }
+              >
+                Try another model ▾
+              </button>
+            </>
           )}
           {m.role === "assistant" && chat.projectId && m.text && (
             <button className="link-btn" onClick={saveToKnowledge} title="Add this reply to the project's knowledge files">
@@ -427,6 +481,7 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           )}
         </div>
       )}
+      {menu.node}
     </div>
   );
 }
