@@ -297,6 +297,14 @@ export function Sidebar() {
           <span className="cc-icon">◉</span>
           <span className="row-label">Watchers</span>
         </div>
+        <div
+          className={`row project-row ${scope.kind === "locks" ? "active" : ""}`}
+          onClick={() => ui().setScope({ kind: "locks" })}
+          title="Shared resources (emulators, proxies): who holds what"
+        >
+          <span className="cc-icon">⚿</span>
+          <span className="row-label">Locks</span>
+        </div>
       </div>
 
       <div className="side-section">

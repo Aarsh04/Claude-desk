@@ -2,6 +2,7 @@ mod cc_run;
 mod cc_sessions;
 mod fs_tools;
 mod watch;
+mod locks;
 
 use std::fs;
 
@@ -66,7 +67,10 @@ pub fn run() {
             cc_run::cc_detect,
             cc_run::cc_run,
             cc_run::cc_cancel,
-            watch::gh_pr_events
+            watch::gh_pr_events,
+            locks::locks_list,
+            locks::lock_claim,
+            locks::lock_release
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");
