@@ -108,6 +108,10 @@ pub struct RunOptions {
 #[tauri::command]
 pub fn cc_run(opts: RunOptions, on_event: Channel<String>) -> Result<(), String> {
     let bin = find_claude(opts.custom_path.as_deref()).ok_or("Claude Code CLI not found. Set its path in Settings.")?;
+    if runs().lock().unwrap_or_else(|p| p.into_inner()).contains_key(&opts.run_id) {
+        // A second run with the same id would share (and delete) the first one's scratch dir.
+        return Err("A run with this id is already in progress.".into());
+    }
     let scratch = std::env::temp_dir().join("claude-desk").join(opts.run_id.replace(['/', '\\', '.'], "_"));
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
     for f in &opts.files {
@@ -142,7 +146,19 @@ pub fn cc_run(opts: RunOptions, on_event: Channel<String>) -> Result<(), String>
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
+    #[cfg(unix)]
+    {
+        // Own process group, so Stop can kill the CLI *and* the tools/subshells it spawned.
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&scratch);
+            return Err(format!("Could not start Claude Code: {e}"));
+        }
+    };
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let mut stderr = child.stderr.take().ok_or("no stderr")?;
@@ -174,11 +190,26 @@ pub fn cc_run(opts: RunOptions, on_event: Channel<String>) -> Result<(), String>
     Ok(())
 }
 
+/// Kill the whole process tree of a run (the CLI plus the shells/tools it started).
+fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).stderr(Stdio::null()).status();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(0x0800_0000).status();
+    }
+}
+
 /// Stop a running turn.
 #[tauri::command]
 pub fn cc_cancel(run_id: String) -> Result<(), String> {
-    if let Some(child) = runs().lock().unwrap().get_mut(&run_id) {
-        child.kill().map_err(|e| e.to_string())?;
+    if let Some(child) = runs().lock().unwrap_or_else(|p| p.into_inner()).get_mut(&run_id) {
+        kill_tree(child.id());
+        // Already-exited children report an error here; that's fine.
+        let _ = child.kill();
     }
     Ok(())
 }
