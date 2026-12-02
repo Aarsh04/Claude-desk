@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { OrchestraConfig } from "./orchestra";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -15,6 +16,8 @@ export interface Project {
   folder?: string;
   /** MCP servers switched on for new chats in this project. */
   mcpServers?: string[];
+  /** Project mode: planner chat + code orchestrator + workers. */
+  orchestra?: OrchestraConfig;
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -72,6 +75,8 @@ export interface Chat {
   forkedFrom?: { chatId: string; messageId: string };
   /** The Claude Code session this chat is saved into (Claude Code backend). */
   cc?: { sessionId: string; synced: number; cwd: string };
+  /** Project mode: this chat is the project's planner. */
+  orchestraRole?: "planner";
   archived?: boolean;
   createdAt: number;
   updatedAt: number;

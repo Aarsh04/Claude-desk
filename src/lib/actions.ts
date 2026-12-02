@@ -5,6 +5,7 @@ import { folderRunner, localTools } from "./localTools";
 import { isTauri, type StreamResult } from "./claude";
 import { ccComplete, ccStreamReply, planCcTurn, type CcPlan, type CcResult } from "./ccBackend";
 import { TITLE_MODEL } from "./models";
+import { plannerHandoff } from "./orchestra";
 
 /** True when chats should go through the local Claude Code CLI. */
 export function usingClaudeCode() {
@@ -67,14 +68,25 @@ async function runTurnInner(chatId: string) {
   let partial = "";
   let partialThinking = "";
   try {
-    const folder = chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined;
+    // Project-mode planner: read-only access to the repo, so lookups take one hop.
+    const planner = chat.orchestraRole === "planner" && !!project?.orchestra?.enabled;
+    const plannerFolder = planner && project?.folder && isTauri() ? project.folder : undefined;
+    const folder = plannerFolder
+      ? { path: plannerFolder, allowEdits: false }
+      : chat.folder && isTauri()
+        ? { path: chat.folder, allowEdits: !!chat.allowEdits }
+        : undefined;
     const system = buildSystem({
         globalInstructions: settings.globalInstructions,
         project,
         projectFiles: files,
         chatInstructions: chat.chatInstructions,
-        folder: chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined,
+        folder,
       });
+    if (planner && chat.projectId) {
+      const { orchestraStatus } = await import("./orchestraRun");
+      system[0].text += `\n\n${orchestraStatus(chat.projectId)}`;
+    }
     let plan: CcPlan | undefined;
     const callbacks = {
       signal: abort.signal,
@@ -100,6 +112,7 @@ async function runTurnInner(chatId: string) {
             folder,
             mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
             persist: settings.ccSaveSessions ? { chatId, resume: chat.cc } : undefined,
+            readOnlyGit: !!plannerFolder,
           })),
           customPath: settings.claudePath,
           ...callbacks,
@@ -160,6 +173,13 @@ async function runTurnInner(chatId: string) {
         ? { cc: { sessionId: result.sessionId, synced: history.length + 1, cwd: plan.cwd } }
         : {}),
     });
+
+    // Project mode: the planner hands work to the code orchestrator in a ```to-orchestrator``` block.
+    if (chat.orchestraRole === "planner" && chat.projectId && !msg.error) {
+      const handoff = plannerHandoff(result.text);
+      const pid = chat.projectId;
+      if (handoff) void import("./orchestraRun").then((m) => m.tellOrchestrator(pid, handoff));
+    }
 
     const isFirstReply = history.filter((m) => m.role === "assistant").length === 0;
     if (settings.autoTitle && isFirstReply && chat.title === "New chat") {

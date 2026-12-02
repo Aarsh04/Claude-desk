@@ -24,6 +24,8 @@ export interface CcTurnInput {
    * When `resume` still matches the chat (same message count, same folder), only the new message is sent.
    */
   persist?: { chatId: string; resume?: CcLink };
+  /** Also allow read-only git (log, diff, show, status, blame) in the folder. Project-mode planner. */
+  readOnlyGit?: boolean;
 }
 
 /** The Claude Code session a chat is mirrored into. */
@@ -69,7 +71,7 @@ export interface CcPlan {
 
 const esc = (s: string) => s.replace(/<\/(user|assistant|document|conversation_so_far)>/g, "<\\/$1>");
 
-function utf8ToBase64(s: string): string {
+export function utf8ToBase64(s: string): string {
   const bytes = new TextEncoder().encode(s);
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -79,6 +81,9 @@ function utf8ToBase64(s: string): string {
 function attachmentText(a: Pick<MessageAttachment, "name" | "text">) {
   return `<document title="${a.name.replace(/"/g, "'")}">\n${esc(a.text ?? "")}\n</document>`;
 }
+
+/** The only shell commands a read-only planner may run (anything else is refused in -p mode). */
+export const READ_ONLY_GIT = ["Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(git blame:*)", "Bash(git grep:*)"];
 
 /** Build CLI args, stdin prompt and files for one turn. Pure, so it is easy to test. */
 export function planCcTurn(t: CcTurnInput): CcPlan {
@@ -162,6 +167,10 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
     "{{ATTACH_DIR}}/__system.md",
   ];
   const allowed: string[] = t.webSearch ? ["WebSearch", "WebFetch"] : [];
+  if (t.folder && t.readOnlyGit) {
+    tools.add("Bash");
+    allowed.push(...READ_ONLY_GIT);
+  }
   const mcp = ccMcpConfig(t.mcp ?? []);
   const mcpNames = Object.keys(mcp.mcpServers);
   if (mcpNames.length) {

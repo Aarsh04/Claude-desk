@@ -10,6 +10,7 @@ import { pickFolder } from "../lib/folders";
 import type { Project } from "../lib/types";
 import { PROJECT_COLORS, useConfirm } from "./ui";
 import { MOD } from "../lib/platform";
+import { OrchestraPanel } from "./OrchestraPanel";
 
 /** Debounced text field bound to a project property. */
 function useProjectField(project: Project | undefined, key: "instructions" | "description") {
@@ -118,6 +119,8 @@ export function ProjectPanel({ projectId }: { projectId: string }) {
             </button>
           )}
         </div>
+
+        <OrchestraPanel project={project} />
 
         {mcpAll.length > 0 && (
           <>

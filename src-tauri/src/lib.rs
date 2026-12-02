@@ -3,6 +3,8 @@ mod cc_sessions;
 mod fs_tools;
 mod watch;
 mod locks;
+mod desk_files;
+mod git_review;
 
 use std::fs;
 
@@ -105,7 +107,16 @@ pub fn run() {
             watch::gh_pr_events,
             locks::locks_list,
             locks::lock_claim,
-            locks::lock_release
+            locks::lock_release,
+            desk_files::desk_home,
+            desk_files::desk_write,
+            desk_files::desk_read_dir,
+            desk_files::desk_remove,
+            desk_files::find_node,
+            git_review::git_review_info,
+            git_review::git_uncommit,
+            git_review::git_recommit,
+            git_review::open_in_android_studio
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");

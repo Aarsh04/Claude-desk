@@ -24,6 +24,7 @@ export function SessionDetail({ id, file, cwd, title, from = "needs" }: { id: st
   const [mode, setMode] = useState<"default" | "acceptEdits">("default");
   const [live, setLive] = useState<{ text: string; status: string } | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const resolved = useRef("");
   const bottom = useRef<HTMLDivElement>(null);
   const notify = useUI((s) => s.notify);
   const setScope = useUI((s) => s.setScope);
@@ -34,7 +35,14 @@ export function SessionDetail({ id, file, cwd, title, from = "needs" }: { id: st
     const load = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const t = await invoke<CcTurn[]>("cc_transcript", { file });
+        // Opened from Project mode with only an id: find its file.
+        let f = file || resolved.current;
+        if (!f) {
+          const all = await invoke<{ id: string; file: string }[]>("cc_sessions", { days: 30, limit: 500 });
+          f = resolved.current = all.find((x) => x.id === id)?.file ?? "";
+          if (!f) throw new Error("This session's transcript isn't on disk yet.");
+        }
+        const t = await invoke<CcTurn[]>("cc_transcript", { file: f });
         if (alive) {
           setTurns(t);
           setError(null);
@@ -49,7 +57,7 @@ export function SessionDetail({ id, file, cwd, title, from = "needs" }: { id: st
       alive = false;
       clearInterval(t);
     };
-  }, [file]);
+  }, [file, id]);
 
   const count = turns?.length ?? 0;
   useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [count, live?.text]);
@@ -72,14 +80,22 @@ export function SessionDetail({ id, file, cwd, title, from = "needs" }: { id: st
     setLive({ text: "", status: "Resuming the session…" });
     try {
       const { ccStreamReply } = await import("../lib/ccBackend");
-      const args = [...STREAM, "--resume", id, ...(mode === "acceptEdits" ? ["--permission-mode", "acceptEdits"] : [])];
-      await ccStreamReply({
-        customPath: claudePath || undefined,
+      const orch = await import("../lib/orchestraRun");
+      const owner = await orch.orchestraSessionOwner(id);
+      const cbs = {
         signal: ctl.signal,
-        plan: { args, cwd, prompt, files: [] },
-        onText: (text) => setLive((l) => ({ text, status: l?.status ?? "" })),
-        onStatus: (status) => setLive((l) => ({ text: l?.text ?? "", status })),
-      });
+        onText: (text: string) => setLive((l) => ({ text, status: l?.status ?? "" })),
+        onStatus: (status: string) => setLive((l) => ({ text: l?.text ?? "", status })),
+      };
+      if (owner) {
+        // A Project-mode session: talk to it directly under the project's policy (no repeat prompts).
+        const r = await orch.directTurn(owner.projectId, id, cwd, prompt, cbs);
+        if (owner.who !== "the code orchestrator")
+          orch.noteForOrchestrator(owner.projectId, `[The user talked to ${owner.who} directly]\nUser: ${prompt.slice(0, 600)}\n${owner.who}: ${r.text.slice(0, 800)}\n(Record this in orchestra/state.md.)`);
+      } else {
+        const args = [...STREAM, "--resume", id, ...(mode === "acceptEdits" ? ["--permission-mode", "acceptEdits"] : [])];
+        await ccStreamReply({ customPath: claudePath || undefined, plan: { args, cwd, prompt, files: [] }, ...cbs });
+      }
     } catch (e) {
       notify(describeError(e));
       setDraft(prompt);

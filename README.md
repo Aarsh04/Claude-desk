@@ -138,6 +138,30 @@ Notes on the API usage:
 - Full-text index (SQLite FTS) once history gets large.
 - Cloud (claude.ai/code) sessions in the dashboard, if a usable API for them becomes available.
 
+## Project mode (planner + code orchestrator)
+
+Turn it on in a project's panel (the project needs its repo folder linked, and Node.js installed).
+
+- **Planner**: a chat you talk to. It plans, remembers decisions and answers lookups itself with read-only repo access
+  (Read/Grep/Glob, `git log/diff/show/status/blame`), so "what's the padding on snippet A" is one hop. It hands real work
+  to the orchestrator in a ` ```to-orchestrator ` block, and is the only one that asks you questions.
+- **Code orchestrator**: one Claude Code session in the repo (`claude -p --resume`). It starts workers with
+  ` ```desk-spawn ` blocks and keeps `orchestra/state.md` current. Open it from the panel to talk to it directly.
+- **Workers**: up to 5 at once (queue beyond that), each a Claude Code session in its own git worktree (`claude -w`).
+  Open any worker to talk to it; the orchestrator gets a note.
+- **Permission policy, set once per project**: allow/deny rules passed to every session with `--settings`. Anything outside
+  it goes through an approval bridge (`--permission-prompt-tool`, `orchestra/desk-approve.mjs`) and shows up once in
+  Needs you with Allow once / Always allow for project / Deny.
+- **Review before push**: commits are allowed; every `git push` becomes a review card with Open in Android Studio and
+  Un-commit for review (`git reset --soft` to the branch base, so the file-by-file changes show in Android Studio's Commit
+  window; Put commits back restores them). Nothing pushes until you approve.
+- **Always blocked** (a PreToolUse hook, `orchestra/desk-guard.mjs`): force pushes, pushes to main/master, push chained with
+  other commands, `rm -rf` outside the repo, reading production secrets.
+- **Daily budget**: API-equivalent cost per project per day; turns stop once it's reached (workers also get `--max-budget-usd`).
+
+Limits: needs the desktop app running (it drives the sessions); approvals wait up to 6 hours; the budget is API-equivalent
+cost, not what a Claude plan bills.
+
 ## Locks
 
 Parallel Claude Code sessions often fight over Android emulators (`emulator-5554`, `emulator-5556`) and the

@@ -357,3 +357,20 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 /* Cloud sessions */
 .cloud-panel { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 0 0 14px; max-width: 860px; }
 .cloud-panel textarea { width: 100%; resize: vertical; }
+
+/* Project mode */
+.approval-rule { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.approval-rule .text-input { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.orch-section { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 10px; }
+.orch-workers { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.orch-worker { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+.orch-worker .row { display: flex; gap: 6px; align-items: center; }
+.orch-worker .task { color: var(--muted); white-space: pre-wrap; max-height: 3.6em; overflow: hidden; }
+.orch-badge { font-size: 11px; padding: 0 6px; border-radius: 10px; background: rgba(127,127,127,0.15); }
+.orch-badge.running { background: rgba(59,130,246,0.18); }
+.orch-badge.done { background: rgba(34,197,94,0.18); }
+.orch-badge.failed { background: rgba(239,68,68,0.18); }
+.orch-rules { width: 100%; min-height: 90px; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+.orch-always { display: flex; flex-wrap: wrap; gap: 4px; }
+.orch-always code { display: inline-flex; gap: 4px; align-items: center; padding: 1px 6px; border-radius: 6px; background: rgba(127,127,127,0.12); font-size: 11px; }
+.review-info { margin-top: 6px; }
