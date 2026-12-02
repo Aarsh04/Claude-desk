@@ -8,6 +8,7 @@ import { SessionsView } from "./components/SessionsView";
 import { WatchersView } from "./components/WatchersView";
 import { startWatcherRunner } from "./lib/watchers";
 import { LocksView } from "./components/LocksView";
+import { InboxView } from "./components/InboxView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { createChat } from "./lib/actions";
@@ -79,7 +80,7 @@ export default function App() {
     <div className={`app ${sidebarOpen ? "" : "no-sidebar"}`}>
       {sidebarOpen && <Sidebar />}
       <main className="main">
-        {chat ? <ChatView chat={chat} /> : scope.kind === "sessions" ? <SessionsView /> : scope.kind === "watchers" ? <WatchersView /> : scope.kind === "locks" ? <LocksView /> : <ProjectHome />}
+        {chat ? <ChatView chat={chat} /> : scope.kind === "sessions" ? <SessionsView /> : scope.kind === "needs" ? <InboxView /> : scope.kind === "watchers" ? <WatchersView /> : scope.kind === "locks" ? <LocksView /> : <ProjectHome />}
       </main>
       {projectPanel && projectId && <ProjectPanel projectId={projectId} />}
       {paletteOpen && <CommandPalette />}

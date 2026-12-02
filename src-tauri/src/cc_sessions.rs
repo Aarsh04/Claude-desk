@@ -28,6 +28,9 @@ pub struct CcSession {
     pub last_stop_reason: String,
     /// Name of a tool the last assistant turn called that has no result yet.
     pub pending_tool: String,
+    /// Short text of what the pending tool wants: the question(s) or plan for
+    /// AskUserQuestion/ExitPlanMode, else a summary of the tool input.
+    pub pending_input: String,
     pub context_tokens: u64,
     pub output_tokens_total: u64,
     pub model: String,
@@ -79,6 +82,46 @@ fn is_tool_result(content: &Value) -> bool {
     content.as_array().map(|a| a.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))).unwrap_or(false)
 }
 
+/// Short human summary of a tool call's input, for the "Needs you" inbox.
+fn summarize_tool_input(name: &str, input: &Value) -> String {
+    let str_of = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let text = match name {
+        "AskUserQuestion" => {
+            let qs = input.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
+            let mut out: Vec<String> = qs
+                .iter()
+                .map(|q| {
+                    let mut t = q.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+                    let opts: Vec<&str> = q
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map(|o| o.iter().filter_map(|x| x.get("label").and_then(Value::as_str)).collect())
+                        .unwrap_or_default();
+                    if !opts.is_empty() {
+                        t.push_str(&format!(" [{}]", opts.join(" / ")));
+                    }
+                    t
+                })
+                .filter(|t| !t.trim().is_empty())
+                .collect();
+            if out.is_empty() {
+                out.push(str_of("question"));
+            }
+            out.join("\n")
+        }
+        "ExitPlanMode" => str_of("plan"),
+        _ => {
+            let keys = ["command", "file_path", "notebook_path", "path", "url", "pattern", "query", "description", "prompt"];
+            match keys.iter().map(|k| str_of(k)).find(|v| !v.trim().is_empty()) {
+                Some(v) => v,
+                None if input.is_null() => String::new(),
+                None => input.to_string(),
+            }
+        }
+    };
+    clip(&text, 400)
+}
+
 fn clip(s: &str, n: usize) -> String {
     let t = s.trim();
     if t.chars().count() <= n {
@@ -124,7 +167,7 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
         }
     }
 
-    let mut open_tools: Vec<(String, String)> = Vec::new();
+    let mut open_tools: Vec<(String, String, String)> = Vec::new();
     for line in read_range(path, true, TAIL_BYTES).lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
@@ -168,10 +211,9 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
                     if let Some(items) = content.as_array() {
                         for b in items {
                             if b.get("type").and_then(Value::as_str) == Some("tool_use") {
-                                open_tools.push((
-                                    b.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
-                                    b.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-                                ));
+                                let name = b.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                                let summary = summarize_tool_input(&name, b.get("input").unwrap_or(&Value::Null));
+                                open_tools.push((b.get("id").and_then(Value::as_str).unwrap_or("").to_string(), name, summary));
                             }
                         }
                     }
@@ -179,7 +221,7 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
                 } else if let Some(items) = content.as_array() {
                     for b in items {
                         if let Some(id) = b.get("tool_use_id").and_then(Value::as_str) {
-                            open_tools.retain(|(t, _)| t != id);
+                            open_tools.retain(|(t, _, _)| t != id);
                         }
                     }
                 }
@@ -196,7 +238,10 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
             _ => {}
         }
     }
-    s.pending_tool = open_tools.last().map(|(_, n)| n.clone()).unwrap_or_default();
+    if let Some((_, n, i)) = open_tools.last() {
+        s.pending_tool = n.clone();
+        s.pending_input = i.clone();
+    }
     Some(s)
 }
 
@@ -258,6 +303,28 @@ mod tests {
         assert_eq!(s.context_tokens, 60025);
         assert_eq!(s.pending_tool, "");
         assert_eq!(s.model, "claude-opus-5-5");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn captures_pending_input() {
+        let q = serde_json::json!({"questions":[{"question":"Which DB?","options":[{"label":"Postgres"},{"label":"SQLite"}]}]});
+        assert_eq!(summarize_tool_input("AskUserQuestion", &q), "Which DB? [Postgres / SQLite]");
+        assert_eq!(summarize_tool_input("ExitPlanMode", &serde_json::json!({"plan":"1. do it"})), "1. do it");
+        assert_eq!(summarize_tool_input("Bash", &serde_json::json!({"command":"rm -rf build","description":"clean"})), "rm -rf build");
+        assert_eq!(summarize_tool_input("Edit", &serde_json::json!({"file_path":"/a/b.rs","old_string":"x"})), "/a/b.rs");
+
+        let dir = std::env::temp_dir().join(format!("cc-sess-pi-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("q-1.jsonl");
+        let lines = [
+            r#"{"type":"user","cwd":"/w","message":{"role":"user","content":"pick a db"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"AskUserQuestion","input":{"questions":[{"question":"Which DB?","options":[]}]}}],"stop_reason":"tool_use"}}"#,
+        ];
+        fs::write(&f, lines.join("\n")).unwrap();
+        let s = parse_session(&f).unwrap();
+        assert_eq!(s.pending_tool, "AskUserQuestion");
+        assert_eq!(s.pending_input, "Which DB?");
         fs::remove_dir_all(dir).ok();
     }
 }

@@ -5,6 +5,7 @@ import { db, deleteChat, deleteFolder, deleteProject, forkChat, uid } from "../l
 import { useUI } from "../lib/store";
 import type { Chat, Folder, Project } from "../lib/types";
 import { InlineInput, PROJECT_COLORS, useMenu, type MenuItem } from "./ui";
+import { NeedsBadge } from "./InboxView";
 
 type Drag = { kind: "chat" | "folder"; id: string };
 const DRAG_MIME = "application/x-claude-desk";
@@ -281,6 +282,15 @@ export function Sidebar() {
       </div>
 
       <div className="side-section">
+        <div
+          className={`row project-row ${scope.kind === "needs" ? "active" : ""}`}
+          onClick={() => ui().setScope({ kind: "needs" })}
+          title="Everything waiting on you: blocked Claude Code sessions, finished turns, and chats awaiting approval"
+        >
+          <span className="cc-icon">●</span>
+          <span className="row-label">Needs you</span>
+          <NeedsBadge />
+        </div>
         <div
           className={`row project-row ${scope.kind === "sessions" ? "active" : ""}`}
           onClick={() => ui().setScope({ kind: "sessions" })}
