@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { contextSize, editAndResend, handoff, regenerate, regenerateWith, retry, sendMessage, stop } from "../lib/actions";
+import { usingClaudeCode, contextSize, editAndResend, handoff, regenerate, regenerateWith, retry, sendMessage, stop } from "../lib/actions";
 import { chatMessages, db, deleteChat, forkChat, uid } from "../lib/db";
 import { chatToMarkdown, saveText, slugify } from "../lib/exporter";
 import { EFFORTS, formatCost, formatTokens, MODELS, modelInfo } from "../lib/models";
@@ -145,7 +145,11 @@ export function ChatView({ chat }: { chat: Chat }) {
           </button>
           <button
             className={`toggle ${chat.folder ? "on" : ""}`}
-            title={chat.folder ? `Claude can read ${chat.folder}${chat.allowEdits ? " and edit files in it" : ""}` : "Let Claude read files in a folder on this computer"}
+            title={
+              chat.folder
+                ? `Claude can read ${chat.folder}${chat.allowEdits ? (usingClaudeCode() ? " and edit files in it (applied directly in Claude Code mode)" : " and edit files in it, with your OK for each") : ""}`
+                : "Let Claude read files in a folder on this computer"
+            }
             onClick={async (e) => {
               if (!isTauri()) return ui().notify("Folder access works in the desktop app.");
               if (!chat.folder) {
@@ -172,7 +176,9 @@ export function ChatView({ chat }: { chat: Chat }) {
             className={`toggle ${mcpOn.length ? "on" : ""}`}
             title="Connectors (MCP servers) this chat can use"
             onClick={(e) =>
-              mcpAll.length
+              usingClaudeCode()
+                ? ui().notify("Connectors need the API key backend. Claude Code mode uses built-in tools only.")
+                : mcpAll.length
                 ? menu.open(e, [
                     ...mcpAll.map((m) => ({
                       label: `${chat.mcpServers?.includes(m.id) ? "✓" : "  "} ${m.name}`,
@@ -397,9 +403,9 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           )}
         </div>
       ) : null}
-      {m.role === "assistant" && toolCalls(m.blocks).length > 0 && (
+      {m.role === "assistant" && [...toolCalls(m.blocks), ...(m.toolLog ?? [])].length > 0 && (
         <div className="tool-calls">
-          {toolCalls(m.blocks).map((t, i) => (
+          {[...toolCalls(m.blocks), ...(m.toolLog ?? [])].map((t, i) => (
             <span key={i} className="tool-chip">
               ⚙ {t}
             </span>
@@ -505,7 +511,7 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           {m.usage && (
             <span className="muted small" title={`Cache read ${m.usage.cacheRead}, cache write ${m.usage.cacheWrite}`}>
               {formatTokens(m.usage.input + m.usage.cacheRead + m.usage.cacheWrite)} in · {formatTokens(m.usage.output)} out ·{" "}
-              {formatCost(m.costUsd ?? 0)}
+              {m.equivalentCostUsd !== undefined ? "on your plan" : formatCost(m.costUsd ?? 0)}
             </span>
           )}
         </div>

@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { makeClient, describeError } from "../lib/claude";
+import { makeClient, describeError, isTauri } from "../lib/claude";
+import { ccComplete, ccDetect } from "../lib/ccBackend";
 import { db, exportAll, importAll, uid, type Backup } from "../lib/db";
 import { saveText } from "../lib/exporter";
 import { convertClaudeExport, readClaudeExport } from "../lib/claudeImport";
@@ -16,6 +17,25 @@ export function SettingsModal() {
   const [tab, setTab] = useState<"general" | "prompts" | "connectors" | "data">("general");
   const [keyDraft, setKeyDraft] = useState(s.apiKey);
   const [testing, setTesting] = useState<string | null>(null);
+  const [ccStatus, setCcStatus] = useState<string | null>(null);
+  const [pathDraft, setPathDraft] = useState(s.claudePath);
+  const desktop = isTauri();
+
+  const checkCc = async (ping = false) => {
+    setCcStatus("Looking for Claude Code…");
+    try {
+      const info = await ccDetect(pathDraft);
+      if (!ping) return setCcStatus(`Found ${info.version || "Claude Code"} at ${info.path}.`);
+      setCcStatus(`Found ${info.version}. Sending a test message…`);
+      const reply = await ccComplete("Reply with just the word: ready", "claude-haiku-5-5", pathDraft);
+      setCcStatus(`Working. Claude Code replied "${reply.trim().slice(0, 40)}" using your Claude plan.`);
+    } catch (e) {
+      setCcStatus(describeError(e));
+    }
+  };
+  useEffect(() => {
+    if (desktop && s.backend === "claude-code") checkCc();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const testKey = async () => {
     setTesting("Checking…");
@@ -41,7 +61,49 @@ export function SettingsModal() {
 
       {tab === "general" && (
         <div className="form">
-          <label className="field-label">Anthropic API key</label>
+          <label className="field-label">How Claude Desk talks to Claude</label>
+          <div className="backend-choice">
+            <label className={`choice ${s.backend === "claude-code" ? "on" : ""}`}>
+              <input type="radio" checked={s.backend === "claude-code"} onChange={() => s.update({ backend: "claude-code" })} />
+              <span>
+                <strong>Claude Code on this computer</strong> <span className="badge">default</span>
+                <span className="muted small block">
+                  Uses your Claude plan through the Claude Code app you're already signed in to. No API key, no per-token bill.
+                  {!desktop && " Only in the desktop app."}
+                </span>
+              </span>
+            </label>
+            <label className={`choice ${s.backend === "api" ? "on" : ""}`}>
+              <input type="radio" checked={s.backend === "api"} onChange={() => s.update({ backend: "api" })} />
+              <span>
+                <strong>Anthropic API key</strong>
+                <span className="muted small block">Pay per token from your Console account. Adds MCP connectors and diff approval for file edits.</span>
+              </span>
+            </label>
+          </div>
+
+          {s.backend === "claude-code" && (
+            <>
+              <label className="field-label">Claude Code CLI</label>
+              <div className="row-btns">
+                <input
+                  className="text-input grow"
+                  value={pathDraft}
+                  placeholder="Found automatically. Set a path only if it isn't."
+                  onChange={(e) => setPathDraft(e.target.value)}
+                  onBlur={() => s.update({ claudePath: pathDraft.trim() })}
+                />
+                <button className="btn" onClick={() => checkCc(true)} disabled={!desktop}>
+                  Test
+                </button>
+              </div>
+              <div className="muted small">
+                {ccStatus ?? "Install from claude.com/claude-code and run `claude` once in a terminal to sign in."}
+              </div>
+            </>
+          )}
+
+          <label className="field-label">Anthropic API key {s.backend === "claude-code" && <span className="muted small">optional fallback</span>}</label>
           <div className="row-btns">
             <input
               className="text-input grow"

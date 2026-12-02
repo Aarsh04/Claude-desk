@@ -282,3 +282,9 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .dl.add { background: rgba(16, 185, 129, 0.15); }
 .dl.del { background: rgba(239, 68, 68, 0.15); }
 .dl.gap { color: var(--muted); font-style: italic; }
+.backend-choice { display: flex; flex-direction: column; gap: 6px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+.choice.on { border-color: var(--accent); background: var(--bg-active); }
+.choice input { margin-top: 4px; }
+.block { display: block; }
+.badge { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 6px; margin-left: 4px; }

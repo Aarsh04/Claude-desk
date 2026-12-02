@@ -1,3 +1,5 @@
+mod cc_run;
+mod cc_sessions;
 mod fs_tools;
 
 use std::fs;
@@ -52,7 +54,11 @@ pub fn run() {
             fs_tools::fs_list,
             fs_tools::fs_read,
             fs_tools::fs_search,
-            fs_tools::fs_write
+            fs_tools::fs_write,
+            cc_sessions::cc_sessions,
+            cc_run::cc_detect,
+            cc_run::cc_run,
+            cc_run::cc_cancel
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Desk");

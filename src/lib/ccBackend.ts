@@ -1,0 +1,305 @@
+import type { Effort, Message, MessageAttachment, ProjectFile, Usage } from "./types";
+import type { StreamResult } from "./claude";
+
+/**
+ * Chat backend that drives the local Claude Code CLI (`claude -p`), which is signed in
+ * with the user's Claude plan, so no API key is needed. Each turn is stateless: the
+ * conversation so far is sent as a transcript, so edit / regenerate / fork / model
+ * switches all just work.
+ */
+
+export interface CcTurnInput {
+  system: string;
+  history: Message[];
+  projectFiles: ProjectFile[];
+  model: string;
+  effort: Effort;
+  webSearch: boolean;
+  folder?: { path: string; allowEdits: boolean };
+}
+
+export interface CcPlan {
+  args: string[];
+  prompt: string;
+  cwd?: string;
+  files: { name: string; data: string }[];
+}
+
+const esc = (s: string) => s.replace(/<\/(user|assistant|document|conversation_so_far)>/g, "<\\/$1>");
+
+function utf8ToBase64(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function attachmentText(a: Pick<MessageAttachment, "name" | "text">) {
+  return `<document title="${a.name.replace(/"/g, "'")}">\n${esc(a.text ?? "")}\n</document>`;
+}
+
+/** Build CLI args, stdin prompt and files for one turn. Pure, so it is easy to test. */
+export function planCcTurn(t: CcTurnInput): CcPlan {
+  const files: { name: string; data: string }[] = [];
+  const binaryNames: string[] = [];
+  const addBinary = (name: string, data?: string) => {
+    let n = name.replace(/[\\/:*?"<>|]/g, "_");
+    while (files.some((f) => f.name === n) || n === "__system.md") n = `_${n}`;
+    files.push({ name: n, data: data ?? "" });
+    binaryNames.push(n);
+  };
+
+  // System prompt: our layered instructions + text knowledge files inline.
+  let system = t.system;
+  const knowledge = t.projectFiles.filter((f) => f.enabled);
+  const textDocs = knowledge.filter((f) => f.kind === "text");
+  if (textDocs.length) system += `\n\n<project_knowledge>\n${textDocs.map((f) => attachmentText(f)).join("\n")}\n</project_knowledge>`;
+  for (const f of knowledge.filter((f) => f.kind !== "text")) addBinary(f.name, f.data);
+
+  // Split history: everything up to the last reply is the transcript; the rest is the new message.
+  let cut = -1;
+  t.history.forEach((m, i) => {
+    if (m.role === "assistant") cut = i;
+  });
+  const prior = t.history.slice(0, cut + 1);
+  const pending = t.history.slice(cut + 1).filter((m) => m.role === "user");
+
+  const render = (m: Message) => {
+    const parts: string[] = [];
+    for (const a of m.attachments ?? []) {
+      if (a.kind === "text") parts.push(attachmentText(a));
+      else {
+        addBinary(a.name, a.data);
+        parts.push(`[attached file: ${binaryNames[binaryNames.length - 1]}]`);
+      }
+    }
+    if (m.text.trim()) parts.push(esc(m.text));
+    return parts.join("\n");
+  };
+
+  const lines: string[] = [];
+  const transcript = prior.filter((m) => m.role === "user" || m.text.trim());
+  if (transcript.length) {
+    lines.push("<conversation_so_far>");
+    for (const m of transcript) lines.push(m.role === "user" ? `<user>\n${render(m)}\n</user>` : `<assistant>\n${esc(m.text)}\n</assistant>`);
+    lines.push("</conversation_so_far>", "", "Continue the conversation. The user's new message:", "");
+  }
+  lines.push(pending.map(render).join("\n\n") || "(continue)");
+  if (binaryNames.length)
+    lines.push(
+      "",
+      `(Attached files are saved in {{ATTACH_DIR}}: ${binaryNames.join(", ")}. Use the Read tool to look at them when relevant.)`,
+    );
+
+  files.push({ name: "__system.md", data: utf8ToBase64(system) });
+
+  const tools = new Set<string>();
+  if (binaryNames.length) tools.add("Read");
+  if (t.webSearch) (tools.add("WebSearch"), tools.add("WebFetch"));
+  if (t.folder) {
+    ["Read", "Glob", "Grep"].forEach((x) => tools.add(x));
+    if (t.folder.allowEdits) ["Edit", "Write"].forEach((x) => tools.add(x));
+  }
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--model",
+    t.model,
+    "--effort",
+    t.effort,
+    "--system-prompt-file",
+    "{{ATTACH_DIR}}/__system.md",
+  ];
+  if (t.webSearch) args.push("--allowedTools", "WebSearch,WebFetch");
+  if (t.folder?.allowEdits) args.push("--permission-mode", "acceptEdits");
+  args.push("--tools", [...tools].join(","));
+  return { args, prompt: lines.join("\n"), cwd: t.folder?.path, files };
+}
+
+export interface CcStreamOptions {
+  plan: CcPlan;
+  customPath?: string;
+  signal?: AbortSignal;
+  onText?: (t: string) => void;
+  onThinking?: (t: string) => void;
+  onStatus?: (s: string) => void;
+}
+
+export interface CcResult extends StreamResult {
+  toolLog: string[];
+  /** What the turn would have cost on the API; not billed on a plan. */
+  equivalentCostUsd: number;
+}
+
+type Ev = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+export function describeCcTool(name: string, input: Record<string, unknown>): string {
+  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
+  switch (name) {
+    case "Read":
+      return `Reading ${s("file_path").split(/[\\/]/).slice(-2).join("/")}`;
+    case "Glob":
+      return `Finding ${s("pattern")}`;
+    case "Grep":
+      return `Searching for "${s("pattern")}"`;
+    case "Edit":
+    case "Write":
+      return `${name === "Edit" ? "Editing" : "Writing"} ${s("file_path").split(/[\\/]/).slice(-2).join("/")}`;
+    case "WebSearch":
+      return `search: ${s("query")}`;
+    case "WebFetch":
+      return `fetch: ${s("url")}`;
+    default:
+      return name;
+  }
+}
+
+/** Fold one stream-json line into the turn state. Exported for tests. */
+export function createCcParser(cb: Pick<CcStreamOptions, "onText" | "onThinking" | "onStatus">) {
+  const st = {
+    text: "",
+    thinking: "",
+    toolLog: [] as string[],
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as Usage,
+    model: "",
+    stopReason: null as string | null,
+    result: null as Ev | null,
+    exit: null as { code: number; stderr: string } | null,
+    sources: [] as { url: string; title: string }[],
+  };
+  const feed = (line: string) => {
+    let ev: Ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (ev.parent_tool_use_id) return; // sub-agent chatter
+    if (ev.type === "__exit") st.exit = { code: ev.code, stderr: ev.stderr ?? "" };
+    else if (ev.type === "system" && ev.subtype === "init") {
+      st.model = ev.model ?? st.model;
+      cb.onStatus?.("Thinking…");
+    } else if (ev.type === "stream_event") {
+      const e = ev.event as Ev;
+      if (e.type === "message_start") {
+        const u = e.message?.usage ?? {};
+        st.usage = { input: u.input_tokens ?? 0, output: 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 };
+        st.model = e.message?.model ?? st.model;
+      } else if (e.type === "message_delta") {
+        st.usage.output = e.usage?.output_tokens ?? st.usage.output;
+        if (e.delta?.stop_reason) st.stopReason = e.delta.stop_reason;
+      } else if (e.type === "content_block_start") {
+        const t = e.content_block?.type;
+        if (t === "thinking") cb.onStatus?.("Thinking…");
+        else if (t === "tool_use" || t === "server_tool_use") cb.onStatus?.(`Using ${e.content_block.name}…`);
+        else if (t === "text") {
+          cb.onStatus?.("");
+          if (st.text && !st.text.endsWith("\n\n")) {
+            st.text += "\n\n";
+            cb.onText?.(st.text);
+          }
+        }
+      } else if (e.type === "content_block_delta") {
+        if (e.delta?.type === "text_delta") {
+          st.text += e.delta.text;
+          cb.onText?.(st.text);
+        } else if (e.delta?.type === "thinking_delta") {
+          st.thinking += e.delta.thinking;
+          cb.onThinking?.(st.thinking);
+        }
+      }
+    } else if (ev.type === "assistant") {
+      for (const b of (ev.message?.content ?? []) as Ev[]) {
+        if (b.type === "tool_use" || b.type === "server_tool_use") {
+          const d = describeCcTool(b.name, b.input ?? {});
+          st.toolLog.push(d);
+          cb.onStatus?.(`${d}…`);
+        }
+      }
+    } else if (ev.type === "user") {
+      for (const b of (ev.message?.content ?? []) as Ev[]) {
+        if (b.type === "web_search_tool_result" && Array.isArray(b.content))
+          for (const r of b.content as Ev[]) if (r.url && !st.sources.some((s) => s.url === r.url)) st.sources.push({ url: r.url, title: r.title ?? r.url });
+      }
+    } else if (ev.type === "result") st.result = ev;
+  };
+  return { st, feed };
+}
+
+export class CcError extends Error {
+  name = "CcError";
+}
+
+/** Run one turn through the local CLI and stream it. */
+export async function ccStreamReply(o: CcStreamOptions): Promise<CcResult> {
+  const { invoke, Channel } = await import("@tauri-apps/api/core");
+  const runId = (globalThis.crypto?.randomUUID?.() ?? String(Date.now())).replace(/-/g, "");
+  const { st, feed } = createCcParser(o);
+  let finish!: () => void;
+  const done = new Promise<void>((r) => (finish = r));
+  const channel = new Channel<string>();
+  channel.onmessage = (line) => {
+    feed(line);
+    if (st.exit) finish();
+  };
+  const onAbort = () => invoke("cc_cancel", { runId }).catch(() => {});
+  o.signal?.addEventListener("abort", onAbort, { once: true });
+  o.onStatus?.("Starting Claude Code…");
+  await invoke("cc_run", {
+    opts: { runId, customPath: o.customPath || null, args: o.plan.args, cwd: o.plan.cwd ?? null, prompt: o.plan.prompt, files: o.plan.files },
+    onEvent: channel,
+  });
+  await done;
+  o.signal?.removeEventListener("abort", onAbort);
+
+  if (o.signal?.aborted) throw new CcError("Stopped.");
+  const r = st.result;
+  if (!r) {
+    const hint = /log ?in|auth|credential/i.test(st.exit?.stderr ?? "") ? " Run `claude` in a terminal once to sign in." : "";
+    throw new CcError(`Claude Code exited without a reply (code ${st.exit?.code}). ${(st.exit?.stderr ?? "").trim().slice(-400)}${hint}`.trim());
+  }
+  if (r.is_error && !st.text) throw new CcError(String(r.result || r.subtype || "Claude Code reported an error."));
+  const text = st.text || String(r.result ?? "");
+  return {
+    blocks: [{ type: "text", text }],
+    exchange: [],
+    text,
+    thinking: st.thinking,
+    usage: st.usage,
+    costUsd: 0,
+    equivalentCostUsd: Number(r.total_cost_usd ?? 0),
+    stopReason: (r.stop_reason as string) ?? st.stopReason,
+    model: st.model,
+    sources: st.sources,
+    toolLog: st.toolLog,
+  };
+}
+
+/** One-shot, tool-less call (titles, briefs). */
+export async function ccComplete(prompt: string, model: string, customPath?: string): Promise<string> {
+  const plan = planCcTurn({
+    system: "You are a concise assistant.",
+    history: [{ id: "x", chatId: "x", role: "user", text: prompt, createdAt: 0 }],
+    projectFiles: [],
+    model,
+    effort: "low",
+    webSearch: false,
+  });
+  const r = await ccStreamReply({ plan, customPath });
+  return r.text;
+}
+
+export interface CcInfo {
+  path: string;
+  version: string;
+}
+
+export async function ccDetect(customPath?: string): Promise<CcInfo> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<CcInfo>("cc_detect", { customPath: customPath || null });
+}

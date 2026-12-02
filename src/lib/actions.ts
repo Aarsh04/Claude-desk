@@ -2,7 +2,14 @@ import { buildMessages, buildSystem, describeError, generateTitle, streamReply }
 import { chatMessages, db, uid } from "./db";
 import { useSettings } from "./settings";
 import { folderRunner, localTools } from "./localTools";
-import { isTauri } from "./claude";
+import { isTauri, type StreamResult } from "./claude";
+import { ccComplete, ccStreamReply, planCcTurn, type CcResult } from "./ccBackend";
+import { TITLE_MODEL } from "./models";
+
+/** True when chats should go through the local Claude Code CLI. */
+export function usingClaudeCode() {
+  return useSettings.getState().backend === "claude-code" && isTauri();
+}
 import { useUI } from "./store";
 import type { Chat, Message, MessageAttachment } from "./types";
 
@@ -48,14 +55,39 @@ async function runTurn(chatId: string) {
   let partial = "";
   let partialThinking = "";
   try {
-    const result = await streamReply({
-      apiKey: settings.apiKey,
-      model: chat.model,
-      effort: chat.effort,
-      webSearch: chat.webSearch,
-      mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
-      local:
-        chat.folder && isTauri()
+    const folder = chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined;
+    const system = buildSystem({
+        globalInstructions: settings.globalInstructions,
+        project,
+        projectFiles: files,
+        chatInstructions: chat.chatInstructions,
+        folder: chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined,
+      });
+    const callbacks = {
+      signal: abort.signal,
+      onText: (t: string) => {
+        partial = t;
+        useUI.getState().setLive(chatId, { text: t });
+      },
+      onThinking: (t: string) => {
+        partialThinking = t;
+        useUI.getState().setLive(chatId, { thinking: t });
+      },
+      onStatus: (status: string) => useUI.getState().setLive(chatId, { status }),
+    };
+    const result: StreamResult & Partial<CcResult> = usingClaudeCode()
+      ? await ccStreamReply({
+          plan: planCcTurn({ system: system[0].text, history, projectFiles: files, model: chat.model, effort: chat.effort, webSearch: chat.webSearch, folder }),
+          customPath: settings.claudePath,
+          ...callbacks,
+        })
+      : await streamReply({
+          apiKey: settings.apiKey,
+          model: chat.model,
+          effort: chat.effort,
+          webSearch: chat.webSearch,
+          mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
+          local: chat.folder && isTauri()
           ? {
               tools: localTools(!!chat.allowEdits),
               run: folderRunner(chat.folder, !!chat.allowEdits, async (edit) => {
@@ -72,25 +104,10 @@ async function runTurn(chatId: string) {
               }),
             }
           : undefined,
-      system: buildSystem({
-        globalInstructions: settings.globalInstructions,
-        project,
-        projectFiles: files,
-        chatInstructions: chat.chatInstructions,
-        folder: chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined,
-      }),
-      messages: buildMessages(history, files),
-      signal: abort.signal,
-      onText: (t) => {
-        partial = t;
-        useUI.getState().setLive(chatId, { text: t });
-      },
-      onThinking: (t) => {
-        partialThinking = t;
-        useUI.getState().setLive(chatId, { thinking: t });
-      },
-      onStatus: (status) => useUI.getState().setLive(chatId, { status }),
-    });
+          system,
+          messages: buildMessages(history, files),
+          ...callbacks,
+        });
     const msg: Message = {
       id: msgId,
       chatId,
@@ -99,7 +116,9 @@ async function runTurn(chatId: string) {
       blocks: result.blocks,
       exchange: result.exchange.length > 1 ? result.exchange : undefined,
       thinking: result.thinking || undefined,
-      model: result.model,
+      toolLog: result.toolLog?.length ? result.toolLog : undefined,
+      equivalentCostUsd: result.equivalentCostUsd,
+      model: result.model || chat.model,
       usage: result.usage,
       costUsd: result.costUsd,
       stopReason: result.stopReason,
@@ -115,7 +134,7 @@ async function runTurn(chatId: string) {
     const isFirstReply = history.filter((m) => m.role === "assistant").length === 0;
     if (settings.autoTitle && isFirstReply && chat.title === "New chat") {
       const firstUser = history.find((m) => m.role === "user")?.text ?? "";
-      generateTitle(settings.apiKey, firstUser, result.text).then((title) => {
+      (usingClaudeCode() ? ccTitle(firstUser, result.text, settings.claudePath) : generateTitle(settings.apiKey, firstUser, result.text)).then((title) => {
         if (title) db.chats.update(chatId, { title });
       });
     }
@@ -142,7 +161,7 @@ async function runTurn(chatId: string) {
 
 export async function sendMessage(chatId: string, text: string, attachments: MessageAttachment[] = []) {
   if (!text.trim() && !attachments.length) return;
-  if (!useSettings.getState().apiKey) {
+  if (!usingClaudeCode() && !useSettings.getState().apiKey) {
     useUI.getState().set({ settingsOpen: true });
     useUI.getState().notify("Add your Anthropic API key to start chatting.");
     return;
@@ -222,16 +241,26 @@ export async function handoff(chatId: string): Promise<string | null> {
   const abort = new AbortController();
   ui.setLive(chatId, { text: "", thinking: "", status: "Writing a hand-off brief…", abort });
   try {
-    const result = await streamReply({
-      apiKey: settings.apiKey,
-      model: chat.model,
-      effort: "medium",
-      webSearch: false,
-      system: buildSystem({ globalInstructions: settings.globalInstructions, project, projectFiles: files, chatInstructions: chat.chatInstructions }),
-      messages: buildMessages([...history, { id: "handoff", chatId, role: "user", text: HANDOFF_PROMPT, createdAt: Date.now() }], files),
-      signal: abort.signal,
-      onText: (t) => useUI.getState().setLive(chatId, { text: t }),
-    });
+    const system = buildSystem({ globalInstructions: settings.globalInstructions, project, projectFiles: files, chatInstructions: chat.chatInstructions });
+    const withAsk: Message[] = [...history, { id: "handoff", chatId, role: "user", text: HANDOFF_PROMPT, createdAt: Date.now() }];
+    const onText = (t: string) => useUI.getState().setLive(chatId, { text: t });
+    const result: StreamResult & Partial<CcResult> = usingClaudeCode()
+      ? await ccStreamReply({
+          plan: planCcTurn({ system: system[0].text, history: withAsk, projectFiles: files, model: chat.model, effort: "medium", webSearch: false }),
+          customPath: settings.claudePath,
+          signal: abort.signal,
+          onText,
+        })
+      : await streamReply({
+          apiKey: settings.apiKey,
+          model: chat.model,
+          effort: "medium",
+          webSearch: false,
+          system,
+          messages: buildMessages(withAsk, files),
+          signal: abort.signal,
+          onText,
+        });
     if (!result.text.trim()) throw new Error("Claude returned an empty brief.");
     const now = Date.now();
     const newId = uid();
@@ -274,4 +303,18 @@ export function contextSize(messages: Message[]): number {
     if (u) return u.input + u.cacheRead + u.cacheWrite + u.output;
   }
   return 0;
+}
+
+async function ccTitle(firstUser: string, reply: string, customPath: string): Promise<string | null> {
+  try {
+    const t = await ccComplete(
+      `Write a 3 to 6 word title for this conversation. Reply with the title only, no quotes or punctuation at the end.\n\nUser: ${firstUser.slice(0, 2000)}\n\nAssistant: ${reply.slice(0, 2000)}`,
+      TITLE_MODEL,
+      customPath,
+    );
+    const clean = t.trim().replace(/^["'#\s]+|["'.\s]+$/g, "");
+    return clean ? clean.slice(0, 80) : null;
+  } catch {
+    return null;
+  }
 }

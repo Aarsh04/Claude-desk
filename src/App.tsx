@@ -22,7 +22,9 @@ export default function App() {
 
   useEffect(() => {
     loadKeyFromKeychain().then(() => {
-      if (!useSettings.getState().apiKey) useUI.getState().set({ settingsOpen: true });
+      const st = useSettings.getState();
+      const ccMode = st.backend === "claude-code" && "__TAURI_INTERNALS__" in window;
+      if (!ccMode && !st.apiKey) useUI.getState().set({ settingsOpen: true });
     });
   }, []);
 

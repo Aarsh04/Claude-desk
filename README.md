@@ -1,8 +1,9 @@
 # Claude Desk
 
 A personal desktop client for Claude, built because the official app's Projects felt limiting.
-Tauri 2 (Rust shell, tiny binary) + React/TypeScript, talking straight to the Claude API with your own key.
-Everything is stored locally on your machine.
+Tauri 2 (Rust shell, tiny binary) + React/TypeScript. Everything is stored locally on your machine.
+
+**No API key needed.** By default the app talks to Claude through **Claude Code on your computer**, which is already signed in with your Claude plan, so chats count against your plan instead of a per-token bill. An Anthropic API key is an optional second backend (Settings → General) that adds MCP connectors and per-edit diff approval.
 
 ![Chat in a project](docs/chat.png)
 
@@ -70,7 +71,9 @@ npm run tauri build    # build an installer for this machine
 
 `npm run dev` also runs the UI in a normal browser at http://localhost:1420, which is handy for UI work (it calls the API directly with CORS).
 
-Then open Settings, paste an API key from console.anthropic.com, and press Test.
+Install Claude Code (claude.com/claude-code) and run `claude` once in a terminal to sign in. Claude Desk finds it automatically; Settings → General → Test confirms it works. To use an API key instead, switch the backend there and paste a key from console.anthropic.com.
+
+How the Claude Code backend works: each turn runs `claude -p` with streaming JSON output, no session persistence, no MCP servers, and only the tools the chat needs (Read for attachments, Read/Glob/Grep for a linked folder, plus Edit/Write when edits are allowed, WebSearch/WebFetch when web is on). The conversation so far is sent as a transcript, so edit, regenerate, fork and model switching all work.
 
 ## How it's built
 

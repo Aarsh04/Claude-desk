@@ -13,6 +13,10 @@ export interface Settings {
   autoTitle: boolean;
   sendOnEnter: boolean;
   mcpServers: McpServer[];
+  /** "claude-code" drives the local CLI on your Claude plan; "api" uses an API key. */
+  backend: "claude-code" | "api";
+  /** Optional explicit path to the `claude` CLI. */
+  claudePath: string;
 }
 
 const KEY = "claude-desk.settings";
@@ -27,6 +31,8 @@ const defaults: Settings = {
   autoTitle: true,
   sendOnEnter: true,
   mcpServers: [],
+  backend: "claude-code",
+  claudePath: "",
 };
 
 function load(): Settings {

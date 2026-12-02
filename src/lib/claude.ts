@@ -63,7 +63,7 @@ export function buildSystem(ctx: ContextInput): Anthropic.Beta.BetaTextBlockPara
     parts.push(
       `You can use file tools on the user's folder ${ctx.folder.path} (paths are relative to it). ` +
         (ctx.folder.allowEdits
-          ? "You may edit files with write_file; say which files you changed."
+          ? "You may edit files there; say which files you changed."
           : "Editing is off: you can read and search, not write."),
     );
   if (ctx.chatInstructions?.trim()) parts.push(`<chat_instructions>\n${ctx.chatInstructions.trim()}\n</chat_instructions>`);
@@ -375,6 +375,7 @@ export async function generateTitle(apiKey: string, firstUser: string, firstRepl
 
 /** Human-readable error for the UI, using the SDK's typed errors. */
 export function describeError(e: unknown): string {
+  if (e instanceof Error && e.name === "CcError") return e.message;
   if (e instanceof Anthropic.APIUserAbortError) return "Stopped.";
   if (e instanceof Anthropic.AuthenticationError) return "Your API key was rejected. Check it in Settings.";
   if (e instanceof Anthropic.RateLimitError) return "Rate limited by the API. Wait a moment and retry.";

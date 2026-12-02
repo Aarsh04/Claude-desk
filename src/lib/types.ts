@@ -106,6 +106,10 @@ export interface Message {
   blocks?: Anthropic.Beta.BetaContentBlockParam[];
   /** For turns that used local tools: the assistant / tool-result messages in order. */
   exchange?: Anthropic.Beta.BetaMessageParam[];
+  /** Tool activity of a Claude Code turn, for display. */
+  toolLog?: string[];
+  /** Claude Code turns: what it would have cost on the API (not billed on a plan). */
+  equivalentCostUsd?: number;
   /** Summarized thinking, for display only. */
   thinking?: string;
   model?: string;
