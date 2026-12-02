@@ -1,0 +1,383 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { editAndResend, regenerate, retry, sendMessage, stop } from "../lib/actions";
+import { chatMessages, db, deleteChat, forkChat } from "../lib/db";
+import { chatToMarkdown, saveText, slugify } from "../lib/exporter";
+import { EFFORTS, formatCost, formatTokens, MODELS, modelInfo } from "../lib/models";
+import { useSettings } from "../lib/settings";
+import { useUI } from "../lib/store";
+import type { Chat, Effort, Message } from "../lib/types";
+import { Composer } from "./Composer";
+import { Markdown } from "./Markdown";
+import { InlineInput, useMenu } from "./ui";
+
+export function ChatView({ chat }: { chat: Chat }) {
+  const messages = useLiveQuery(() => chatMessages(chat.id), [chat.id]) ?? [];
+  const project = useLiveQuery(() => (chat.projectId ? db.projects.get(chat.projectId) : undefined), [chat.projectId]);
+  const live = useUI((s) => s.live[chat.id]);
+  const focusMessageId = useUI((s) => s.focusMessageId);
+  const showThinking = useSettings((s) => s.showThinking);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [showInstr, setShowInstr] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const menu = useMenu();
+  const ui = useUI.getState;
+
+  const totals = useMemo(() => {
+    let cost = 0,
+      input = 0,
+      output = 0,
+      cacheRead = 0;
+    for (const m of messages) {
+      cost += m.costUsd ?? 0;
+      input += (m.usage?.input ?? 0) + (m.usage?.cacheWrite ?? 0) + (m.usage?.cacheRead ?? 0);
+      output += m.usage?.output ?? 0;
+      cacheRead += m.usage?.cacheRead ?? 0;
+    }
+    return { cost, input, output, cacheRead };
+  }, [messages]);
+
+  // Stick to the bottom while streaming unless the user scrolled up.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current && !focusMessageId) el.scrollTop = el.scrollHeight;
+  }, [messages.length, live?.text, live?.thinking, focusMessageId]);
+
+  useEffect(() => {
+    stick.current = true;
+  }, [chat.id]);
+
+  // Jump to a search hit.
+  useEffect(() => {
+    if (!focusMessageId || !messages.length) return;
+    const el = document.getElementById(`m-${focusMessageId}`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 1600);
+      ui().set({ focusMessageId: null });
+    }
+  }, [focusMessageId, messages.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const update = (patch: Partial<Chat>) => db.chats.update(chat.id, { ...patch });
+
+  const addTag = (raw: string) => {
+    const t = raw.trim().replace(/^#/, "").toLowerCase().replace(/\s+/g, "-");
+    if (t && !chat.tags.includes(t)) update({ tags: [...chat.tags, t] });
+    setTagDraft("");
+  };
+
+  const exportMd = async () => {
+    await saveText(`${slugify(chat.title)}.md`, chatToMarkdown(chat, messages));
+  };
+
+  const last = messages[messages.length - 1];
+  const needsReply = !live && last?.role === "user";
+
+  return (
+    <div className="chat">
+      <header className="chat-head">
+        <div className="chat-title-wrap">
+          {project && (
+            <button className="crumb" onClick={() => ui().set({ projectPanel: !ui().projectPanel })} title="Toggle project panel (Ctrl+.)">
+              <span className="proj-dot" style={{ background: project.color }} /> {project.name} /
+            </button>
+          )}
+          {editingTitle ? (
+            <InlineInput
+              className="title-input"
+              initial={chat.title}
+              onCommit={(title) => {
+                update({ title });
+                setEditingTitle(false);
+              }}
+              onCancel={() => setEditingTitle(false)}
+            />
+          ) : (
+            <h1 className="chat-title" onDoubleClick={() => setEditingTitle(true)} title="Double-click to rename">
+              {chat.title}
+            </h1>
+          )}
+        </div>
+        <div className="chat-controls">
+          <select value={chat.model} onChange={(e) => update({ model: e.target.value })} title={modelInfo(chat.model).note}>
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <select value={chat.effort} onChange={(e) => update({ effort: e.target.value as Effort })} title="Effort: how hard Claude thinks">
+            {EFFORTS.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.label} effort
+              </option>
+            ))}
+          </select>
+          <button
+            className={`toggle ${chat.webSearch ? "on" : ""}`}
+            onClick={() => update({ webSearch: !chat.webSearch })}
+            title="Let Claude search the web"
+          >
+            🌐 Web
+          </button>
+          <button className={`toggle ${showInstr || chat.chatInstructions ? "on" : ""}`} onClick={() => setShowInstr((v) => !v)} title="Instructions for this chat only">
+            ✎ Instructions
+          </button>
+          <button
+            className="icon-btn"
+            aria-label="Chat actions"
+            onClick={(e) =>
+              menu.open(e, [
+                { label: "Rename", onClick: () => setEditingTitle(true) },
+                { label: chat.pinned ? "Unpin" : "Pin", onClick: () => update({ pinned: !chat.pinned }) },
+                { label: "Export as Markdown", onClick: exportMd },
+                {
+                  label: "Copy as Markdown",
+                  onClick: () => {
+                    navigator.clipboard.writeText(chatToMarkdown(chat, messages));
+                    ui().notify("Copied chat as Markdown");
+                  },
+                },
+                {
+                  label: "Duplicate chat",
+                  onClick: async () => ui().openChat(await forkChat(chat.id, "")),
+                },
+                { label: chat.archived ? "Unarchive" : "Archive", onClick: () => update({ archived: !chat.archived }) },
+                "sep",
+                { label: "Delete chat", danger: true, onClick: () => deleteChat(chat.id) },
+              ])
+            }
+          >
+            ⋯
+          </button>
+        </div>
+      </header>
+
+      <div className="chat-meta">
+        <div className="tags">
+          {chat.tags.map((t) => (
+            <span key={t} className="tag on">
+              #{t}
+              <button className="chip-x" onClick={() => update({ tags: chat.tags.filter((x) => x !== t) })} aria-label={`Remove tag ${t}`}>
+                ✕
+              </button>
+            </span>
+          ))}
+          <input
+            className="tag-input"
+            value={tagDraft}
+            placeholder="+ tag"
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault();
+                addTag(tagDraft);
+              }
+            }}
+            onBlur={() => tagDraft && addTag(tagDraft)}
+          />
+        </div>
+        {totals.cost > 0 && (
+          <span className="muted small" title={`${formatTokens(totals.cacheRead)} input tokens served from cache`}>
+            {formatTokens(totals.input)} in · {formatTokens(totals.output)} out · {formatCost(totals.cost)}
+          </span>
+        )}
+      </div>
+
+      {showInstr && (
+        <div className="chat-instr">
+          <textarea
+            placeholder="Instructions for this chat only, added after the project instructions. E.g. 'Answer in bullet points' or 'You are reviewing my resume'."
+            defaultValue={chat.chatInstructions ?? ""}
+            onBlur={(e) => update({ chatInstructions: e.target.value })}
+          />
+        </div>
+      )}
+
+      <div
+        className="messages"
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        {chat.forkedFrom && (
+          <div className="fork-note">
+            Forked from{" "}
+            <button className="link-btn" onClick={() => ui().openChat(chat.forkedFrom!.chatId, chat.forkedFrom!.messageId)}>
+              the original chat
+            </button>
+          </div>
+        )}
+        {messages.length === 0 && !live && (
+          <div className="empty-chat">
+            <h2>What are we working on?</h2>
+            <p className="muted">
+              {project
+                ? `Chats here use the ${project.name} project's instructions and knowledge files.`
+                : "This chat is in your Inbox. Drag it onto a project to give it that project's context."}
+            </p>
+          </div>
+        )}
+        {messages.map((m) => (
+          <MessageView key={m.id} m={m} chat={chat} busy={!!live} showThinking={showThinking} />
+        ))}
+        {live && (
+          <div className="msg assistant">
+            <div className="msg-who">Claude · {modelInfo(chat.model).label}</div>
+            {showThinking && live.thinking && (
+              <details className="thinking" open>
+                <summary>Thinking…</summary>
+                <div className="thinking-body">{live.thinking}</div>
+              </details>
+            )}
+            {live.text ? <Markdown text={live.text} /> : <div className="typing">{live.status || "…"}</div>}
+            {live.text && live.status && <div className="muted small">{live.status}</div>}
+          </div>
+        )}
+        {needsReply && (
+          <div className="retry-row">
+            <button className="btn" onClick={() => retry(chat.id)}>
+              Get a reply
+            </button>
+          </div>
+        )}
+      </div>
+
+      <Composer
+        draftKey={chat.id}
+        busy={!!live}
+        autoFocus
+        onStop={() => stop(chat.id)}
+        onSend={(text, attachments) => {
+          stick.current = true;
+          sendMessage(chat.id, text, attachments);
+        }}
+      />
+      {menu.node}
+    </div>
+  );
+}
+
+function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; busy: boolean; showThinking: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(m.text);
+  const ui = useUI.getState;
+
+  const copy = () => {
+    navigator.clipboard.writeText(m.text);
+    ui().notify("Copied");
+  };
+  const fork = async () => {
+    const id = await forkChat(chat.id, m.id);
+    ui().openChat(id);
+    ui().notify("Forked into a new chat");
+  };
+
+  return (
+    <div id={`m-${m.id}`} className={`msg ${m.role}`}>
+      <div className="msg-who">
+        {m.role === "user" ? "You" : `Claude · ${modelInfo(m.model ?? chat.model).label}`}
+        {m.model && m.model !== chat.model && m.role === "assistant" && <span className="muted"> (served by {m.model})</span>}
+      </div>
+      {m.attachments?.length ? (
+        <div className="attach-row">
+          {m.attachments.map((a, i) =>
+            a.kind === "image" && a.data ? (
+              <img key={i} className="thumb" src={`data:${a.mime};base64,${a.data}`} alt={a.name} />
+            ) : (
+              <span key={i} className="chip">
+                {a.kind === "pdf" ? "📄" : "📝"} {a.name}
+              </span>
+            ),
+          )}
+        </div>
+      ) : null}
+      {showThinking && m.thinking && (
+        <details className="thinking">
+          <summary>Thought process</summary>
+          <div className="thinking-body">{m.thinking}</div>
+        </details>
+      )}
+      {editing ? (
+        <div className="edit-box">
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus rows={Math.min(12, draft.split("\n").length + 1)} />
+          <div className="row-btns">
+            <button className="btn" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false);
+                editAndResend(chat.id, m.id, draft);
+              }}
+            >
+              Save and resend
+            </button>
+          </div>
+        </div>
+      ) : m.role === "user" ? (
+        <div className="user-text">{m.text}</div>
+      ) : (
+        <Markdown text={m.text} />
+      )}
+      {m.error && (
+        <div className="error-box">
+          {m.error}
+          {!busy && (
+            <button className="link-btn" onClick={() => regenerate(chat.id, m.id)}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {m.sources?.length ? (
+        <div className="sources">
+          {m.sources.slice(0, 8).map((s) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="source" title={s.url}>
+              {s.title}
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {!editing && (
+        <div className="msg-actions">
+          <button className="link-btn" onClick={copy}>
+            Copy
+          </button>
+          {m.role === "user" && !busy && (
+            <button
+              className="link-btn"
+              onClick={() => {
+                setDraft(m.text);
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          )}
+          {m.role === "assistant" && !busy && (
+            <button className="link-btn" onClick={() => regenerate(chat.id, m.id)}>
+              Regenerate
+            </button>
+          )}
+          <button className="link-btn" onClick={fork} title="Copy the chat up to here into a new chat">
+            Fork from here
+          </button>
+          {m.usage && (
+            <span className="muted small" title={`Cache read ${m.usage.cacheRead}, cache write ${m.usage.cacheWrite}`}>
+              {formatTokens(m.usage.input + m.usage.cacheRead + m.usage.cacheWrite)} in · {formatTokens(m.usage.output)} out ·{" "}
+              {formatCost(m.costUsd ?? 0)}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

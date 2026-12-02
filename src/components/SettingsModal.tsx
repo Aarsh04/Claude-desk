@@ -1,0 +1,217 @@
+import { useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { makeClient, describeError } from "../lib/claude";
+import { db, exportAll, importAll, uid, type Backup } from "../lib/db";
+import { saveText } from "../lib/exporter";
+import { EFFORTS, MODELS } from "../lib/models";
+import { useSettings } from "../lib/settings";
+import { useUI } from "../lib/store";
+import type { Effort } from "../lib/types";
+import { Modal, useConfirm } from "./ui";
+
+export function SettingsModal() {
+  const s = useSettings();
+  const close = () => useUI.getState().set({ settingsOpen: false });
+  const [tab, setTab] = useState<"general" | "prompts" | "data">("general");
+  const [keyDraft, setKeyDraft] = useState(s.apiKey);
+  const [testing, setTesting] = useState<string | null>(null);
+
+  const testKey = async () => {
+    setTesting("Checking…");
+    try {
+      const client = await makeClient(keyDraft.trim());
+      await client.models.retrieve("claude-haiku-5-5");
+      s.update({ apiKey: keyDraft.trim() });
+      setTesting("Key works and is saved.");
+    } catch (e) {
+      setTesting(describeError(e));
+    }
+  };
+
+  return (
+    <Modal title="Settings" onClose={close} wide>
+      <div className="tabs">
+        {(["general", "prompts", "data"] as const).map((t) => (
+          <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
+            {t === "general" ? "General" : t === "prompts" ? "Saved prompts" : "Data"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "general" && (
+        <div className="form">
+          <label className="field-label">Anthropic API key</label>
+          <div className="row-btns">
+            <input
+              className="text-input grow"
+              type="password"
+              value={keyDraft}
+              placeholder="sk-ant-…"
+              onChange={(e) => setKeyDraft(e.target.value)}
+              onBlur={() => s.update({ apiKey: keyDraft.trim() })}
+              autoFocus={!s.apiKey}
+            />
+            <button className="btn" onClick={testKey} disabled={!keyDraft.trim()}>
+              Test
+            </button>
+          </div>
+          <div className="muted small">
+            {testing ?? "Stored only on this computer. Get one at console.anthropic.com → API keys. Usage is billed to that account."}
+          </div>
+
+          <div className="grid2">
+            <div>
+              <label className="field-label">Default model</label>
+              <select value={s.defaultModel} onChange={(e) => s.update({ defaultModel: e.target.value })}>
+                {MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · ${m.input}/${m.output} per M tokens
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="field-label">Default effort</label>
+              <select value={s.defaultEffort} onChange={(e) => s.update({ defaultEffort: e.target.value as Effort })}>
+                {EFFORTS.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <label className="field-label">
+            Global instructions <span className="muted small">apply to every chat, before project instructions</span>
+          </label>
+          <textarea
+            className="instructions"
+            defaultValue={s.globalInstructions}
+            placeholder="E.g. 'I'm an Android developer. Be direct, skip pleasantries, prefer Kotlin.'"
+            onBlur={(e) => s.update({ globalInstructions: e.target.value })}
+          />
+
+          <div className="grid2">
+            <div>
+              <label className="field-label">Theme</label>
+              <select value={s.theme} onChange={(e) => s.update({ theme: e.target.value as "system" })}>
+                <option value="system">Match system</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div className="checks">
+              <label>
+                <input type="checkbox" checked={s.showThinking} onChange={(e) => s.update({ showThinking: e.target.checked })} /> Show
+                Claude's thinking summary
+              </label>
+              <label>
+                <input type="checkbox" checked={s.autoTitle} onChange={(e) => s.update({ autoTitle: e.target.checked })} /> Auto-name chats
+                (Haiku, fractions of a cent)
+              </label>
+              <label>
+                <input type="checkbox" checked={s.sendOnEnter} onChange={(e) => s.update({ sendOnEnter: e.target.checked })} /> Enter sends
+                (otherwise Ctrl+Enter)
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "prompts" && <PromptsTab />}
+      {tab === "data" && <DataTab />}
+    </Modal>
+  );
+}
+
+function PromptsTab() {
+  const prompts = useLiveQuery(() => db.prompts.orderBy("trigger").toArray(), []) ?? [];
+  const [draft, setDraft] = useState({ trigger: "", name: "", body: "" });
+  const confirm = useConfirm();
+  const add = async () => {
+    const trigger = draft.trigger.trim().replace(/^\//, "").replace(/\s+/g, "-");
+    if (!trigger || !draft.body.trim()) return;
+    await db.prompts.add({ id: uid(), trigger, name: draft.name.trim() || trigger, body: draft.body, createdAt: Date.now() });
+    setDraft({ trigger: "", name: "", body: "" });
+  };
+  return (
+    <div className="form">
+      <p className="muted small">Type "/" at the start of the message box to insert one of these.</p>
+      {prompts.map((p) => (
+        <div key={p.id} className="prompt-card">
+          <div className="row-btns">
+            <strong>/{p.trigger}</strong>
+            <span className="muted grow">{p.name}</span>
+            <button className={`btn small ${confirm.armed === p.id ? "danger" : ""}`} onClick={() => confirm.ask(p.id, () => db.prompts.delete(p.id))}>
+              {confirm.armed === p.id ? "Click again to delete" : "Delete"}
+            </button>
+          </div>
+          <textarea defaultValue={p.body} onBlur={(e) => db.prompts.update(p.id, { body: e.target.value })} />
+        </div>
+      ))}
+      <div className="prompt-card new">
+        <div className="row-btns">
+          <input className="text-input" placeholder="trigger, e.g. review" value={draft.trigger} onChange={(e) => setDraft({ ...draft, trigger: e.target.value })} />
+          <input className="text-input grow" placeholder="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </div>
+        <textarea placeholder="Prompt text" value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+        <button className="btn primary" onClick={add} disabled={!draft.trigger.trim() || !draft.body.trim()}>
+          Add prompt
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DataTab() {
+  const counts = useLiveQuery(async () => ({
+    projects: await db.projects.count(),
+    chats: await db.chats.count(),
+    messages: await db.messages.count(),
+    files: await db.files.count(),
+    cost: (await db.messages.toArray()).reduce((n, m) => n + (m.costUsd ?? 0), 0),
+  }));
+  const file = useRef<HTMLInputElement>(null);
+  const notify = useUI.getState().notify;
+  return (
+    <div className="form">
+      <p>
+        Everything is stored locally on this computer: {counts?.projects ?? 0} projects, {counts?.chats ?? 0} chats, {counts?.messages ?? 0}{" "}
+        messages, {counts?.files ?? 0} knowledge files. Lifetime API spend tracked: ${(counts?.cost ?? 0).toFixed(2)}.
+      </p>
+      <div className="row-btns">
+        <button
+          className="btn primary"
+          onClick={async () => {
+            const b = await exportAll();
+            await saveText(`claude-desk-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(b), "application/json");
+          }}
+        >
+          Export backup (JSON)
+        </button>
+        <button className="btn" onClick={() => file.current?.click()}>
+          Import backup
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            try {
+              await importAll(JSON.parse(await f.text()) as Backup);
+              notify("Backup imported");
+            } catch (err) {
+              notify(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+      </div>
+      <p className="muted small">Import merges into what's here; records with the same id are replaced.</p>
+    </div>
+  );
+}

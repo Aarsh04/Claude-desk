@@ -1,0 +1,88 @@
+# Claude Desk
+
+A personal desktop client for Claude, built because the official app's Projects felt limiting.
+Tauri 2 (Rust shell, tiny binary) + React/TypeScript, talking straight to the Claude API with your own key.
+Everything is stored locally on your machine.
+
+## What it does
+
+**Organize**
+- **Projects** with their own instructions, description, color, default model, and knowledge files (text, code, Markdown, CSV, JSON, PDF, images). Toggle individual files in or out of context without deleting them.
+- **Nested folders** inside each project (and in the Inbox). Drag chats onto folders, folders into folders, and chats onto other projects.
+- **Tags** on any chat, with a tag filter in the sidebar and `#tag` in search.
+- **Pin**, **archive**, rename, duplicate, and move chats.
+
+**Chat**
+- Streaming replies with Markdown, syntax-highlighted code and copy buttons.
+- Model picker per chat (Opus 5.5 default, Fable 5.2, Sonnet 5.5, Haiku 5.5) and an **effort** picker (low → max).
+- Claude's **thinking summary** shown live, collapsible afterwards.
+- **Web search** toggle per chat, with source chips under the reply.
+- **Edit and resend** any of your messages, **regenerate** any reply, **stop** mid-stream (partial text is kept), **retry** after errors.
+- **Fork from here**: copy a chat up to any message into a new chat to try a different direction.
+- Attach files to a single message (drag, paste or 📎), separate from project knowledge.
+- **Per-chat instructions** layered on top of project instructions, which sit on top of **global instructions**.
+- **Saved prompts**: type `/` in the message box to insert one.
+- Auto-generated chat titles (Haiku, fractions of a cent).
+
+**Find**
+- **Ctrl/Cmd+K** searches every chat's title and messages. Words are ANDed, `"exact phrase"` works, `#tag` filters. Picking a hit jumps to that exact message.
+
+**Cost and data**
+- Tokens and dollar cost per message, per chat, per project, and lifetime. Prompt caching is on for the system prompt, project files and history, so long project chats are much cheaper on later turns.
+- Server-side refusal fallback is enabled, so a policy decline is retried on a fallback model automatically.
+- Export any chat as Markdown. Export/import a full JSON backup.
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| Ctrl/Cmd K | Search everything |
+| Ctrl/Cmd N | New chat in the current project |
+| Ctrl/Cmd \\ | Toggle sidebar |
+| Ctrl/Cmd . | Toggle project panel |
+| Ctrl/Cmd , | Settings |
+| Enter / Shift+Enter | Send / newline (switchable to Ctrl+Enter in Settings) |
+
+## Getting the app
+
+**Easiest:** in GitHub, go to Actions → "Build desktop app" → Run workflow. When it finishes, a draft release has installers for macOS (Apple Silicon and Intel), Windows and Linux. Builds are unsigned: on macOS right-click the app and choose Open the first time.
+
+**From source:**
+
+```bash
+# once: install Rust (https://rustup.rs) and Node 20+
+npm install
+npm run tauri dev      # run the desktop app with hot reload
+npm run tauri build    # build an installer for this machine
+```
+
+`npm run dev` also runs the UI in a normal browser at http://localhost:1420, which is handy for UI work (it calls the API directly with CORS).
+
+Then open Settings, paste an API key from console.anthropic.com, and press Test.
+
+## How it's built
+
+```
+src/
+  lib/
+    claude.ts     API calls: system prompt layering, history → messages, streaming, caching, titles
+    actions.ts    send / regenerate / edit / retry / stop, live streaming state
+    db.ts         IndexedDB (Dexie): projects, files, folders, chats, messages, prompts; fork, backup
+    search.ts     pure search + ranking (tested)
+    models.ts     model list, prices, cost math
+  components/     Sidebar, ChatView, Composer, ProjectPanel, ProjectHome, CommandPalette, SettingsModal
+src-tauri/        Rust shell: native HTTP (no CORS, key never leaves the app), save dialog, file writes
+tests/            Vitest unit tests
+```
+
+Notes on the API usage:
+- Assistant turns are stored as the raw content blocks the API returned and replayed unchanged, so thinking blocks and web search results stay valid across turns and model switches.
+- Requests use adaptive thinking with summarized display, `output_config.effort`, and `max_tokens: 64000` over streaming.
+- In the desktop app, requests go through `tauri-plugin-http` (scoped to `api.anthropic.com` only).
+
+## Ideas for next
+
+- Mission control for Claude Code sessions (state, context size, "needs you" inbox) next to these chats.
+- Store the API key in the OS keychain instead of app storage.
+- Full-text index (SQLite FTS) once history gets large.
+- MCP connectors and file tools, so chats can act on your local files.

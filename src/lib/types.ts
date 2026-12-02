@@ -1,0 +1,115 @@
+import type Anthropic from "@anthropic-ai/sdk";
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  /** Custom instructions sent as the system prompt for every chat in this project. */
+  instructions: string;
+  color: string;
+  /** Default model for new chats in this project (falls back to global default). */
+  defaultModel?: string;
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type FileKind = "text" | "pdf" | "image";
+
+/** A knowledge file attached to a project. Sent with every chat in that project. */
+export interface ProjectFile {
+  id: string;
+  projectId: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: FileKind;
+  /** UTF-8 content for text files. */
+  text?: string;
+  /** Base64 (no data: prefix) for PDFs and images. */
+  data?: string;
+  /** Disabled files stay in the project but are not sent to Claude. */
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  /** null = top-level folder. */
+  parentId: string | null;
+  /** null = folder lives outside any project. */
+  projectId: string | null;
+  collapsed?: boolean;
+  createdAt: number;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  projectId: string | null;
+  folderId: string | null;
+  tags: string[];
+  pinned: boolean;
+  model: string;
+  effort: Effort;
+  webSearch: boolean;
+  /** Extra per-chat instructions appended after the project instructions. */
+  chatInstructions?: string;
+  forkedFrom?: { chatId: string; messageId: string };
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A file attached to a single user message. */
+export interface MessageAttachment {
+  name: string;
+  mime: string;
+  kind: FileKind;
+  text?: string;
+  data?: string;
+  size: number;
+}
+
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface Message {
+  id: string;
+  chatId: string;
+  role: "user" | "assistant";
+  /** Plain text the user typed, or the visible text of the assistant reply. Used for display and search. */
+  text: string;
+  attachments?: MessageAttachment[];
+  /**
+   * The raw assistant content blocks exactly as the API returned them.
+   * Replayed unchanged on later turns so thinking blocks and server tool results stay valid.
+   */
+  blocks?: Anthropic.Beta.BetaContentBlockParam[];
+  /** Summarized thinking, for display only. */
+  thinking?: string;
+  model?: string;
+  usage?: Usage;
+  costUsd?: number;
+  stopReason?: string | null;
+  error?: string;
+  /** Web sources cited by the web search tool. */
+  sources?: { url: string; title: string }[];
+  createdAt: number;
+}
+
+export interface PromptSnippet {
+  id: string;
+  /** Typed after "/" in the composer. */
+  trigger: string;
+  name: string;
+  body: string;
+  createdAt: number;
+}
