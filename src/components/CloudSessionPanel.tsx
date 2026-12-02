@@ -92,6 +92,12 @@ export function CloudSessionPanel({ onClose }: { onClose: () => void }) {
           Attach
         </button>
       </div>
+      <div className="row-btns">
+        <button className="btn" onClick={() => run(["--teleport"])} title="Claude Code's own picker of your cloud sessions; pick one to continue it on this Mac">
+          Browse my cloud sessions…
+        </button>
+        <span className="muted small">Opens Claude Code's teleport picker in Terminal. Claude Code has no supported way to list cloud sessions for other apps yet.</span>
+      </div>
     </div>
   );
 }
