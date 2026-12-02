@@ -164,6 +164,40 @@ pub fn wrapped_text(t: &str) -> String {
     String::new()
 }
 
+/// Milliseconds since the epoch for an RFC 3339 UTC timestamp like `2026-12-02T18:45:01.123Z`.
+fn parse_ts(t: &str) -> Option<u64> {
+    let b = t.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[10] != b'T' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let mut ms = 0i64;
+    let mut rest = &t[19..];
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits: String = frac.chars().take_while(|c| c.is_ascii_digit()).collect();
+        rest = &frac[digits.len()..];
+        ms = format!("{:0<3}", &digits[..digits.len().min(3)]).parse().unwrap_or(0);
+    }
+    let offset_min = match rest {
+        "" | "Z" | "z" => 0,
+        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) => {
+            let sign = if o.starts_with('-') { -1 } else { 1 };
+            sign * (o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?)
+        }
+        _ => return None,
+    };
+    // Days from civil date (Howard Hinnant's algorithm).
+    let (yy, m) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + se - offset_min * 60;
+    u64::try_from(secs * 1000 + ms).ok()
+}
+
 pub fn parse_session(path: &Path) -> Option<CcSession> {
     let meta = fs::metadata(path).ok()?;
     let mut s = CcSession {
@@ -200,6 +234,7 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
         s.first_prompt = fallback;
     }
 
+    let mut last_activity: u64 = 0;
     let mut open_tools: Vec<(String, String, String)> = Vec::new();
     for line in read_range(path, true, TAIL_BYTES).lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
@@ -228,6 +263,11 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
                 }
                 if let Some(b) = v.get("gitBranch").and_then(Value::as_str) {
                     s.git_branch = b.to_string();
+                }
+                // Last real message time. File mtime also moves when Claude Code appends titles,
+                // summaries or other metadata to an old session, which made old sessions look new.
+                if let Some(ts) = v.get("timestamp").and_then(Value::as_str).and_then(parse_ts) {
+                    last_activity = last_activity.max(ts);
                 }
                 if let Some(c) = v.get("cwd").and_then(Value::as_str) {
                     s.cwd = c.to_string();
@@ -282,6 +322,9 @@ pub fn parse_session(path: &Path) -> Option<CcSession> {
         s.pending_tool = n.clone();
         s.pending_input = i.clone();
     }
+    if last_activity > 0 && last_activity < s.modified_ms {
+        s.modified_ms = last_activity;
+    }
     Some(s)
 }
 
@@ -309,7 +352,14 @@ pub fn cc_sessions(days: Option<u64>, limit: Option<usize>) -> Result<Vec<CcSess
     }
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files.truncate(limit.unwrap_or(150));
-    Ok(files.iter().filter_map(|(_, p)| parse_session(p)).filter(|s| !s.first_prompt.is_empty() || !s.last_text.is_empty()).collect())
+    let cutoff_ms = cutoff.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut out: Vec<CcSession> = files
+        .iter()
+        .filter_map(|(_, p)| parse_session(p))
+        .filter(|s| (!s.first_prompt.is_empty() || !s.last_text.is_empty()) && s.modified_ms >= cutoff_ms)
+        .collect();
+    out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    Ok(out)
 }
 
 #[derive(Serialize, Default)]
@@ -509,6 +559,37 @@ mod live {
         for s in super::cc_sessions(Some(30), Some(10)).unwrap() {
             println!("{} | {} | ctx {} | last {} {:?} | stop {} | tool {} | {}", s.id, s.cwd, s.context_tokens, s.last_role, s.last_text.chars().take(60).collect::<String>(), s.last_stop_reason, s.pending_tool, s.first_prompt.chars().take(60).collect::<String>());
         }
+    }
+}
+
+#[cfg(test)]
+mod ts_check {
+    #[test]
+    fn parses_timestamps() {
+        assert_eq!(super::parse_ts("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(super::parse_ts("2026-12-02T18:45:01.123Z"), Some(1_796_237_101_123));
+        assert_eq!(super::parse_ts("2026-12-02T20:45:01+02:00"), Some(1_796_237_101_000));
+        assert_eq!(super::parse_ts("nope"), None);
+    }
+
+    #[test]
+    fn uses_last_message_time_not_file_mtime() {
+        let d = std::env::temp_dir().join(format!("desk-ts-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("s.jsonl");
+        std::fs::write(
+            &f,
+            [
+                r#"{"type":"user","cwd":"/r","timestamp":"2026-11-20T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#,
+                r#"{"type":"assistant","timestamp":"2026-11-20T10:00:05.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"hello"}]}}"#,
+                r#"{"type":"ai-title","aiTitle":"Greeting"}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let s = super::parse_session(&f).unwrap();
+        assert_eq!(s.modified_ms, super::parse_ts("2026-11-20T10:00:05Z").unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

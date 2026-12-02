@@ -31,7 +31,7 @@ export function SessionsView() {
   const [now, setNow] = useState(Date.now());
   const [groupBy, setGroupBy] = useState<"feature" | "folder" | "state">("state");
   const [q, setQ] = useState("");
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(3);
   const notify = useUI((s) => s.notify);
   const claudePath = useSettings((s) => s.claudePath);
   const [handoff, setHandoff] = useState<Record<string, string>>({});
@@ -137,6 +137,7 @@ export function SessionsView() {
           </select>
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={1}>Last day</option>
+            <option value={3}>Last 3 days</option>
             <option value={7}>Last week</option>
             <option value={30}>Last month</option>
           </select>

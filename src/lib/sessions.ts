@@ -89,9 +89,23 @@ export async function handoffSession(s: CcSession, title: string, customPath?: s
 }
 
 /** Display title: custom title, summary, or first prompt; hand-off sessions show the original's title. */
+/** Sentences that are instructions to Claude, not the task ("Do exactly this brief…", "Do not install…"). */
+const BOILERPLATE = /^(do (exactly|only)\b|do not\b|don't\b|nothing else\b|this is (a|the) brief|follow (this|the) brief|act only\b|reply\b|report back\b|you are\b|context:)/i;
+
+/** A readable title from a first prompt that is a pasted brief. Pure. */
+export function cleanPrompt(t: string): string {
+  const text = t.replace(/\s+/g, " ").trim();
+  // "Aarsh typed in this thread: "install on the device…"" → the quoted ask.
+  const q = /(?:typed|asked|said|wrote|chose[^:]*)\s*(?:in this thread)?\s*:?\s*["“]([^"”]{8,})["”]?/i.exec(text.slice(0, 600));
+  if (q) return q[1].trim();
+  const sentences = text.split(/(?<=[.!?;])\s+/);
+  const keep = sentences.filter((x) => !BOILERPLATE.test(x.trim()));
+  return (keep.length ? keep.join(" ") : text).trim();
+}
+
 export function sessionTitle(s: CcSession): string {
   const firstLine = (t: string) => t.replace(/[*_`#>]/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-  const raw = s.customTitle || s.summary || s.firstPrompt || (s.lastText ? `${folderOf(s.cwd)}: ${firstLine(s.lastText).slice(0, 70)}` : "(untitled)");
+  const raw = s.customTitle || s.summary || (s.firstPrompt && cleanPrompt(s.firstPrompt)) || (s.lastText ? `${folderOf(s.cwd)}: ${firstLine(s.lastText).slice(0, 70)}` : "(untitled)");
   const m = /^Hand-off brief from the previous session "([^"]+)"/.exec(raw);
   return m ? `${m[1]} ↪ continued` : raw;
 }

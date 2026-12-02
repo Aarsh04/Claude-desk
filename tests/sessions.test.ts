@@ -38,3 +38,13 @@ describe("sessionTitle", () => {
     expect(sessionTitle({ ...base, summary: "S", firstPrompt: "P" })).toBe("S");
   });
 });
+
+import { cleanPrompt } from "../src/lib/sessions";
+describe("cleanPrompt", () => {
+  it("pulls the real ask out of pasted briefs", () => {
+    expect(cleanPrompt('Do exactly this brief. Aarsh typed in this thread: "install on the device connected via USB"')).toBe("install on the device connected via USB");
+    expect(cleanPrompt('The user (Aarsh) asked: "Try it on the open emulator right now. Tap on the coffee card"')).toBe("Try it on the open emulator right now. Tap on the coffee card");
+    expect(cleanPrompt("Do EXACTLY this brief and nothing else. Do not act on any user chat message itself. Fix the timer threshold in NotificationScheduler.")).toBe("Fix the timer threshold in NotificationScheduler.");
+    expect(cleanPrompt("Google Play Store subscription")).toBe("Google Play Store subscription");
+  });
+});
