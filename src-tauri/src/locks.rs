@@ -58,6 +58,73 @@ pub fn save(path: &Path, locks: &[Lock]) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Exclusive cross-process lock on `<registry>.lock`, held for the life of the guard.
+/// Shared with scripts/desk-lock (python fcntl.flock on the same sidecar).
+pub struct RegistryGuard {
+    #[cfg(unix)]
+    _file: fs::File,
+    #[cfg(not(unix))]
+    path: PathBuf,
+}
+
+fn sidecar(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_os_string();
+    s.push(".lock");
+    PathBuf::from(s)
+}
+
+#[cfg(unix)]
+pub fn lock_registry(path: &Path) -> Result<RegistryGuard, String> {
+    use std::os::unix::io::AsRawFd;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let file = fs::OpenOptions::new().create(true).read(true).write(true).open(sidecar(path)).map_err(|e| e.to_string())?;
+    loop {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            break;
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(format!("lock registry: {err}"));
+        }
+    }
+    Ok(RegistryGuard { _file: file })
+}
+
+#[cfg(not(unix))]
+pub fn lock_registry(path: &Path) -> Result<RegistryGuard, String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let lp = sidecar(path);
+    let start = std::time::Instant::now();
+    loop {
+        match fs::OpenOptions::new().write(true).create_new(true).open(&lp) {
+            Ok(_) => return Ok(RegistryGuard { path: lp }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = fs::metadata(&lp).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(false, |a| a > Duration::from_secs(10));
+                if stale {
+                    let _ = fs::remove_file(&lp);
+                } else if start.elapsed() > Duration::from_secs(15) {
+                    return Err("timed out waiting for locks.json.lock".into());
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl Drop for RegistryGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 /// Locks that are still live at `now`.
 pub fn active(locks: Vec<Lock>, now: u64) -> Vec<Lock> {
     locks.into_iter().filter(|l| l.expires_ms > now).collect()
@@ -69,6 +136,7 @@ pub fn claim_at(path: &Path, resource: &str, holder: &str, cwd: &str, note: &str
     if resource.is_empty() || holder.is_empty() {
         return Err("resource and holder are required".into());
     }
+    let _guard = lock_registry(path)?;
     let mut locks = active(load(path), now);
     if let Some(l) = locks.iter().find(|l| l.resource == resource) {
         if l.holder != holder {
@@ -89,8 +157,19 @@ pub fn claim_at(path: &Path, resource: &str, holder: &str, cwd: &str, note: &str
     Ok(lock)
 }
 
-pub fn release_at(path: &Path, resource: &str, now: u64) -> Result<bool, String> {
+/// Removes the lock on `resource`. When `holder` is given and differs from the current
+/// holder, refuses unless `force`.
+pub fn release_at(path: &Path, resource: &str, holder: Option<&str>, force: bool, now: u64) -> Result<bool, String> {
+    let _guard = lock_registry(path)?;
     let locks = active(load(path), now);
+    if !force {
+        if let Some(l) = locks.iter().find(|l| l.resource == resource) {
+            match holder.map(str::trim).filter(|h| !h.is_empty()) {
+                Some(h) if h == l.holder => {}
+                _ => return Err(format!("{resource} is held by {}; use force to release it anyway", l.holder)),
+            }
+        }
+    }
     let before = locks.len();
     let kept: Vec<Lock> = locks.into_iter().filter(|l| l.resource != resource).collect();
     let removed = kept.len() != before;
@@ -149,8 +228,8 @@ pub fn lock_claim(resource: String, holder: String, note: Option<String>, ttl_mi
 }
 
 #[tauri::command]
-pub fn lock_release(resource: String) -> Result<bool, String> {
-    release_at(&default_path(), &resource, now_ms())
+pub fn lock_release(resource: String, holder: Option<String>, force: Option<bool>) -> Result<bool, String> {
+    release_at(&default_path(), &resource, holder.as_deref(), force.unwrap_or(false), now_ms())
 }
 
 #[cfg(test)]
@@ -188,9 +267,40 @@ mod tests {
     fn release_removes() {
         let p = tmp();
         claim_at(&p, "custom-thing", "A", "", "", 5, 0).unwrap();
-        assert!(release_at(&p, "custom-thing", 1).unwrap());
-        assert!(!release_at(&p, "custom-thing", 1).unwrap());
+        assert!(release_at(&p, "custom-thing", Some("A"), false, 1).unwrap());
+        assert!(!release_at(&p, "custom-thing", Some("A"), false, 1).unwrap());
         assert!(load(&p).is_empty());
+    }
+
+    #[test]
+    fn release_checks_ownership() {
+        let p = tmp();
+        claim_at(&p, "emulator-5556", "A", "", "", 5, 0).unwrap();
+        assert!(release_at(&p, "emulator-5556", Some("B"), false, 1).is_err());
+        assert!(release_at(&p, "emulator-5556", None, false, 1).is_err());
+        assert_eq!(load(&p).len(), 1);
+        assert!(release_at(&p, "emulator-5556", Some("B"), true, 1).unwrap());
+        assert!(load(&p).is_empty());
+    }
+
+    #[test]
+    fn concurrent_claims_exactly_one_wins() {
+        let p = tmp();
+        let now = now_ms();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let p = p.clone();
+                let b = barrier.clone();
+                std::thread::spawn(move || {
+                    b.wait();
+                    claim_at(&p, "emulator-5554", &format!("h{i}"), "", "", 10, now).is_ok()
+                })
+            })
+            .collect();
+        let wins = handles.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
+        assert_eq!(wins, 1);
+        assert_eq!(load(&p).len(), 1);
     }
 
     #[test]
