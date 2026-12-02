@@ -56,7 +56,21 @@ async function runTurn(chatId: string) {
       mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
       local:
         chat.folder && isTauri()
-          ? { tools: localTools(!!chat.allowEdits), run: folderRunner(chat.folder, !!chat.allowEdits) }
+          ? {
+              tools: localTools(!!chat.allowEdits),
+              run: folderRunner(chat.folder, !!chat.allowEdits, async (edit) => {
+                const fresh = await db.chats.get(chatId);
+                if (fresh?.autoApproveEdits) return true;
+                return new Promise<boolean>((resolve) => {
+                  const done = (ok: boolean) => {
+                    useUI.getState().setLive(chatId, { pendingEdit: null });
+                    resolve(ok);
+                  };
+                  abort.signal.addEventListener("abort", () => done(false), { once: true });
+                  useUI.getState().setLive(chatId, { pendingEdit: { ...edit, resolve: done }, status: `Waiting for your OK to write ${edit.path}` });
+                });
+              }),
+            }
           : undefined,
       system: buildSystem({
         globalInstructions: settings.globalInstructions,

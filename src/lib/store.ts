@@ -3,11 +3,21 @@ import { create } from "zustand";
 /** "inbox" = chats without a project. */
 export type Scope = { kind: "inbox" } | { kind: "project"; id: string };
 
+export interface PendingEdit {
+  path: string;
+  oldText: string;
+  newText: string;
+  isNew: boolean;
+  resolve: (approved: boolean) => void;
+}
+
 export interface LiveReply {
   text: string;
   thinking: string;
   status: string;
   abort: AbortController;
+  /** A file write waiting for the user's OK. */
+  pendingEdit?: PendingEdit | null;
 }
 
 interface UIState {

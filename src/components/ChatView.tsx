@@ -8,6 +8,8 @@ import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
 import { isTauri, toolCalls } from "../lib/claude";
 import { pickFolder, folderName } from "../lib/folders";
+import { hunks, lineDiff } from "../lib/diff";
+import type { PendingEdit } from "../lib/store";
 import type { Chat, Effort, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
@@ -316,6 +318,7 @@ export function ChatView({ chat }: { chat: Chat }) {
               </details>
             )}
             {live.text ? <Markdown text={live.text} /> : <div className="typing">{live.status || "…"}</div>}
+            {live.pendingEdit && <EditApproval chat={chat} edit={live.pendingEdit} />}
             {live.text && live.status && <div className="muted small">{live.status}</div>}
           </div>
         )}
@@ -508,6 +511,48 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
         </div>
       )}
       {menu.node}
+    </div>
+  );
+}
+
+function EditApproval({ chat, edit }: { chat: Chat; edit: PendingEdit }) {
+  const diff = useMemo(() => hunks(lineDiff(edit.oldText, edit.newText)), [edit]);
+  const added = diff.filter((l) => l.op === "+").length;
+  const removed = diff.filter((l) => l.op === "-").length;
+  return (
+    <div className="approval">
+      <div className="approval-head">
+        <strong>{edit.isNew ? "Create" : "Edit"} {edit.path}</strong>
+        <span className="muted small">
+          +{added} −{removed}
+        </span>
+      </div>
+      <pre className="diff">
+        {diff.slice(0, 400).map((l, i) => (
+          <div key={i} className={`dl ${l.op === "+" ? "add" : l.op === "-" ? "del" : l.op === "…" ? "gap" : ""}`}>
+            {l.op === "…" ? `  ⋯ ${l.text}` : `${l.op} ${l.text}`}
+          </div>
+        ))}
+        {diff.length > 400 && <div className="dl gap">  ⋯ {diff.length - 400} more lines</div>}
+      </pre>
+      <div className="row-btns">
+        <button className="btn primary" onClick={() => edit.resolve(true)}>
+          Write file
+        </button>
+        <button className="btn" onClick={() => edit.resolve(false)}>
+          Decline
+        </button>
+        <span className="grow" />
+        <button
+          className="link-btn"
+          onClick={() => {
+            db.chats.update(chat.id, { autoApproveEdits: true });
+            edit.resolve(true);
+          }}
+        >
+          Write, and don't ask again in this chat
+        </button>
+      </div>
     </div>
   );
 }

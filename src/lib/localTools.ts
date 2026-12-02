@@ -110,8 +110,11 @@ export function validateInput(name: string, input: unknown): string | null {
 
 export type ToolRunner = (name: string, input: Record<string, unknown>) => Promise<string>;
 
+/** Asked before each write; resolves true to go ahead. */
+export type ApproveEdit = (e: { path: string; oldText: string; newText: string; isNew: boolean }) => Promise<boolean>;
+
 /** Runs the tools against a folder through the Tauri commands. */
-export function folderRunner(root: string, allowEdits: boolean): ToolRunner {
+export function folderRunner(root: string, allowEdits: boolean, approve?: ApproveEdit): ToolRunner {
   return async (name, input) => {
     const { invoke } = await import("@tauri-apps/api/core");
     switch (name) {
@@ -135,6 +138,17 @@ export function folderRunner(root: string, allowEdits: boolean): ToolRunner {
       }
       case "write_file": {
         if (!allowEdits) throw new Error("Editing is turned off for this chat.");
+        if (approve) {
+          let oldText = "";
+          let isNew = false;
+          try {
+            oldText = await invoke<string>("fs_read", { root, path: input.path });
+          } catch {
+            isNew = true;
+          }
+          const ok = await approve({ path: String(input.path), oldText, newText: String(input.content), isNew });
+          if (!ok) throw new Error("The user declined this edit. Ask what they'd like instead.");
+        }
         const n = await invoke<number>("fs_write", { root, path: input.path, content: input.content });
         return `Wrote ${n} bytes to ${String(input.path)}.`;
       }

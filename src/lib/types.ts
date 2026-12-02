@@ -63,6 +63,8 @@ export interface Chat {
   /** A folder on this computer Claude can read (and edit, if allowed). */
   folder?: string;
   allowEdits?: boolean;
+  /** Skip the per-edit approval in this chat. */
+  autoApproveEdits?: boolean;
   /** Ids of MCP servers (from Settings) this chat may use. */
   mcpServers?: string[];
   /** Extra per-chat instructions appended after the project instructions. */

@@ -274,3 +274,11 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .tool-chip { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-row { display: grid; grid-template-columns: 140px 1fr 160px auto; gap: 6px; margin: 6px 0; }
 .checks-inline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.approval { border: 1px solid var(--accent); border-radius: 10px; margin: 10px 0; overflow: hidden; background: var(--bg-elev); }
+.approval-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.approval .row-btns { padding: 8px 12px; margin: 0; }
+.diff { margin: 0; max-height: 360px; overflow: auto; font: 12px/1.45 var(--mono); padding: 6px 0; }
+.dl { padding: 0 12px; white-space: pre; }
+.dl.add { background: rgba(16, 185, 129, 0.15); }
+.dl.del { background: rgba(239, 68, 68, 0.15); }
+.dl.gap { color: var(--muted); font-style: italic; }
