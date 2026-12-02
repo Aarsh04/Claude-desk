@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { useUI } from "../lib/store";
 import { folderOf } from "../lib/sessions";
-import { resumeCommand, type NeedItem } from "../lib/needs";
+import { isUrgent, resumeCommand, type NeedItem } from "../lib/needs";
 import { useNeeds } from "../lib/useCcSessions";
 
 function ago(ms: number): string {
@@ -74,7 +74,7 @@ export function InboxView() {
                   </div>
                   {it.kind === "blocked" ? (
                     <div className="sess-need">
-                      <b>{it.session.pendingTool}</b>
+                      <b>{it.session.pendingTool === "AskUserQuestion" ? "Question for you" : it.session.pendingTool === "ExitPlanMode" ? "Plan to approve" : `${it.session.pendingTool}: needs your OK, or still running`}</b>
                       {it.session.pendingInput && <pre className="needs-input">{it.session.pendingInput}</pre>}
                     </div>
                   ) : (
@@ -102,5 +102,6 @@ export function InboxView() {
 /** Count for the Sidebar badge. */
 export function NeedsBadge() {
   const { items } = useNeeds();
-  return items.length ? <span className="needs-badge">{items.length}</span> : null;
+  const n = items.filter(isUrgent).length;
+  return n ? <span className="needs-badge" title="Sessions and chats waiting for your answer or OK">{n}</span> : null;
 }

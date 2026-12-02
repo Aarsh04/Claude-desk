@@ -26,3 +26,23 @@ describe("buildNeeds", () => {
     expect(resumeCommand({ ...base, cwd: "/my dir", id: "x" })).toBe('cd "/my dir" && claude --resume x');
   });
 });
+
+import { isUrgent } from "../src/lib/needs";
+import { liveChatNeeds } from "../src/lib/useCcSessions";
+
+describe("inbox urgency", () => {
+  it("counts only blocked sessions and edit approvals", () => {
+    const s = { id: "x" } as never;
+    expect(isUrgent({ kind: "blocked", key: "a", since: 0, title: "", session: s })).toBe(true);
+    expect(isUrgent({ kind: "reply", key: "b", since: 0, title: "", session: s })).toBe(false);
+    expect(isUrgent({ kind: "chat", key: "c", since: 0, title: "", chatId: "c", detail: "", approval: true })).toBe(true);
+  });
+  it("lists only chats waiting on an approval, not ones still streaming", () => {
+    const abort = new AbortController();
+    const live = {
+      a: { text: "hi", thinking: "", status: "", abort },
+      b: { text: "", thinking: "", status: "", abort, pendingEdit: { path: "/x", oldText: "", newText: "y", isNew: true, resolve: () => {} } },
+    };
+    expect(liveChatNeeds(live, {}).map((n) => n.chatId)).toEqual(["b"]);
+  });
+});

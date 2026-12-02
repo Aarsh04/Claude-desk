@@ -166,6 +166,21 @@ export async function fetchEvents(w: Pick<Watcher, "kind" | "repo" | "number" | 
 }
 
 const busy = new Set<string>();
+/** Sessions a watcher is resuming right now: two runs on one session would interleave its transcript. */
+const busySessions = new Set<string>();
+const ACTIVE_MS = 60_000;
+
+/** True when the session's transcript changed in the last minute (someone is working in it). */
+async function sessionActive(sessionId: string): Promise<boolean> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const list = await invoke<{ id: string; modifiedMs: number }[]>("cc_sessions", { days: 1, limit: 200 });
+    const s = list.find((x) => x.id === sessionId);
+    return !!s && Date.now() - s.modifiedMs < ACTIVE_MS;
+  } catch {
+    return false;
+  }
+}
 
 /** Poll one watcher now; wakes its session if there is anything new. */
 export async function checkWatcher(id: string, customPath?: string): Promise<void> {
@@ -173,6 +188,7 @@ export async function checkWatcher(id: string, customPath?: string): Promise<voi
   const w = st.watchers.find((x) => x.id === id);
   if (!w || busy.has(id)) return;
   busy.add(id);
+  let claimed = "";
   st.update(id, { status: "checking" });
   try {
     const events = await fetchEvents(w);
@@ -181,6 +197,13 @@ export async function checkWatcher(id: string, customPath?: string): Promise<voi
       st.update(id, { status: "idle", lastRun: Date.now() });
       return;
     }
+    if (busySessions.has(w.sessionId) || (await sessionActive(w.sessionId))) {
+      // Leave the events unseen so the next poll delivers them once the session is quiet.
+      st.update(id, { status: "idle", lastRun: Date.now(), lastResult: `${fresh.length} new event(s) waiting: the session is in use, will retry.` });
+      return;
+    }
+    busySessions.add(w.sessionId);
+    claimed = w.sessionId;
     // Mark as seen before running, so a slow or failed run is not repeated every poll.
     st.update(id, { status: "running", lastRun: Date.now(), seen: [...w.seen, ...fresh.map((e) => e.id)].slice(-MAX_SEEN) });
     const { ccStreamReply } = await import("./ccBackend");
@@ -193,6 +216,7 @@ export async function checkWatcher(id: string, customPath?: string): Promise<voi
     useWatchers.getState().update(id, { status: "error", lastRun: Date.now(), lastResult: `Error: ${e instanceof Error ? e.message : String(e)}` });
   } finally {
     busy.delete(id);
+    if (claimed) busySessions.delete(claimed);
   }
 }
 

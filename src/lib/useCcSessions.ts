@@ -23,7 +23,8 @@ function notifyBlocked(list: CcSession[]) {
   const show = () => {
     for (const s of list.slice(0, 3)) {
       try {
-        new Notification(`Claude Code needs you: ${s.pendingTool || "input"}`, { body: `${sessionTitle(s)}\n${s.pendingInput || ""}`.trim() });
+        const asks = s.pendingTool === "AskUserQuestion" || s.pendingTool === "ExitPlanMode";
+        new Notification(asks ? "Claude Code has a question for you" : `Claude Code may need your OK: ${s.pendingTool}`, { body: `${sessionTitle(s)}\n${s.pendingInput || ""}`.trim() });
       } catch {
         /* notifications unsupported */
       }
@@ -69,7 +70,9 @@ const chatSeen = new Map<string, number>();
 /** In-app chats with a live reply or a file write waiting for approval, as inbox entries. */
 export function liveChatNeeds(live: Record<string, LiveReply>, titles: Record<string, string>): LiveChatNeed[] {
   for (const id of [...chatSeen.keys()]) if (!live[id]) chatSeen.delete(id);
-  return Object.entries(live).map(([chatId, r]) => {
+  return Object.entries(live)
+    .filter(([, r]) => !!r.pendingEdit)
+    .map(([chatId, r]) => {
     if (!chatSeen.has(chatId)) chatSeen.set(chatId, Date.now());
     const pe = r.pendingEdit;
     return {
@@ -77,9 +80,9 @@ export function liveChatNeeds(live: Record<string, LiveReply>, titles: Record<st
       title: titles[chatId] || "Chat",
       since: chatSeen.get(chatId)!,
       approval: !!pe,
-      detail: pe ? `Wants to ${pe.isNew ? "create" : "edit"} ${pe.path}` : r.status || (r.text ?? "").slice(-200) || "Replying…",
+      detail: pe ? `Wants to ${pe.isNew ? "create" : "edit"} ${pe.path}` : r.status || "",
     };
-  });
+    });
 }
 
 const NO_TITLES: Record<string, string> = {};

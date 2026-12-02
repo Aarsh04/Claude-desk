@@ -26,6 +26,9 @@ export function buildNeeds(sessions: CcSession[], chats: LiveChatNeed[], now: nu
   return items.sort((a, b) => a.since - b.since || rank(a) - rank(b));
 }
 
+/** Items that stop work until the user acts (the badge counts only these). */
+export const isUrgent = (i: NeedItem) => i.kind === "blocked" || (i.kind === "chat" && i.approval);
+
 /** Ids of sessions that are blocked now but were not in `prevBlocked`. */
 export function newlyBlocked(prevBlocked: Set<string>, sessions: CcSession[], now: number): CcSession[] {
   return sessions.filter((s) => classify(s, now) === "blocked" && !prevBlocked.has(s.id));

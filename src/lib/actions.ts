@@ -37,9 +37,21 @@ export async function createChat(opts: { projectId: string | null; folderId?: st
 }
 
 /** Run one assistant turn for the chat's current history. */
+const starting = new Set<string>();
+
 async function runTurn(chatId: string) {
+  // Claimed synchronously: two quick sends must not start two replies before `live` is set.
+  if (useUI.getState().live[chatId] || starting.has(chatId)) return;
+  starting.add(chatId);
+  try {
+    await runTurnInner(chatId);
+  } finally {
+    starting.delete(chatId);
+  }
+}
+
+async function runTurnInner(chatId: string) {
   const ui = useUI.getState();
-  if (ui.live[chatId]) return; // already streaming
   const settings = useSettings.getState();
   const chat = await db.chats.get(chatId);
   if (!chat) return;
@@ -157,7 +169,10 @@ async function runTurn(chatId: string) {
   }
   // A message queued while this reply streamed: answer it next.
   const after = await chatMessages(chatId);
-  if (after[after.length - 1]?.role === "user" && !after[after.length - 2]?.error) await runTurn(chatId);
+  if (after[after.length - 1]?.role === "user" && !after[after.length - 2]?.error) {
+    starting.delete(chatId);
+    await runTurn(chatId);
+  }
 }
 
 export async function sendMessage(chatId: string, text: string, attachments: MessageAttachment[] = []) {
@@ -178,7 +193,7 @@ export async function sendMessage(chatId: string, text: string, attachments: Mes
   });
   await db.chats.update(chatId, { updatedAt: now });
   // While a reply is streaming, the message waits and is answered right after it.
-  if (useUI.getState().live[chatId]) {
+  if (useUI.getState().live[chatId] || starting.has(chatId)) {
     useUI.getState().notify("Queued. Claude will answer it after the current reply.");
     return;
   }

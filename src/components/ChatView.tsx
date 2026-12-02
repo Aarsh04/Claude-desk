@@ -540,10 +540,20 @@ function ChangeDiff({ before, after }: { before: string; after: string }) {
 function ChangeReview({ m }: { m: Message }) {
   const changes = m.fileChanges ?? [];
   const [reverted, setReverted] = useState<Record<string, boolean>>({});
+  /** Files that changed again since this turn: a second click reverts anyway. */
+  const [changedSince, setChangedSince] = useState<Record<string, boolean>>({});
   const notify = useUI((s) => s.notify);
   const revert = async (c: FileChange) => {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (!changedSince[c.path]) {
+        const current = await invoke<string | null>("read_text_file", { path: c.path });
+        if (current !== c.after) {
+          setChangedSince((m) => ({ ...m, [c.path]: true }));
+          notify(current === null ? `${c.path} no longer exists` : `${c.path} changed after this turn. Click again to overwrite those changes too.`);
+          return;
+        }
+      }
       if (c.before === null) await invoke("delete_file", { path: c.path });
       else await invoke("write_text_file", { path: c.path, content: c.before });
       setReverted((r) => ({ ...r, [c.path]: true }));
@@ -568,7 +578,7 @@ function ChangeReview({ m }: { m: Message }) {
               <span className="muted small">{c.before === null ? "Deleted" : "Reverted"}</span>
             ) : (
               <button className="btn" title="Put the file back the way it was before this turn" onClick={() => revert(c)}>
-                {c.before === null ? "Delete file" : "Revert"}
+                {changedSince[c.path] ? "Changed since. Revert anyway" : c.before === null ? "Delete file" : "Revert"}
               </button>
             )}
           </div>

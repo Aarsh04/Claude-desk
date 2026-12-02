@@ -28,6 +28,17 @@ fn check_target(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Current text of a file, or None if it doesn't exist (used to check a file before reverting it).
+#[tauri::command]
+fn read_text_file(path: String) -> Result<Option<String>, String> {
+    check_target(&path)?;
+    match fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not read {path}: {e}")),
+    }
+}
+
 #[tauri::command]
 fn delete_file(path: String) -> Result<(), String> {
     check_target(&path)?;
@@ -77,6 +88,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             write_text_file,
             delete_file,
+            read_text_file,
             get_api_key,
             set_api_key,
             fs_tools::fs_list,
