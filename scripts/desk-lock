@@ -3,14 +3,19 @@
 # (same registry the Claude Desk "Locks" panel shows).
 #   desk-lock list
 #   desk-lock claim <resource> <holder> [note] [ttlMinutes=120]   exit 1 if held by someone else
-#   desk-lock release <resource>
+#   desk-lock release <resource> [holder] [--force]   refuses if holder differs unless --force
 set -euo pipefail
 FILE="${DESK_LOCKS_FILE:-$HOME/.claude-desk/locks.json}"
 cmd="${1:-list}"; shift || true
 exec python3 - "$FILE" "$cmd" "$PWD" "$@" <<'PY'
-import json, os, sys, time, tempfile
+import json, os, sys, time, tempfile, fcntl
 path, cmd, cwd, *args = sys.argv[1:]
 now = int(time.time() * 1000)
+# Exclusive advisory lock on the sidecar shared with the desktop app (src-tauri/src/locks.rs),
+# held until exit so read-modify-write cycles never interleave.
+os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+_lockf = open(path + ".lock", "a")
+fcntl.flock(_lockf, fcntl.LOCK_EX)
 try:
     locks = json.load(open(path))
 except Exception:
@@ -46,8 +51,15 @@ elif cmd == "claim":
     save()
     print(f"claimed {res} for {holder}")
 elif cmd == "release":
+    force = "--force" in args
+    args = [a for a in args if a != "--force"]
     if not args:
-        sys.exit("usage: desk-lock release <resource>")
+        sys.exit("usage: desk-lock release <resource> [holder] [--force]")
+    holder = args[1].strip() if len(args) > 1 else ""
+    cur = next((l for l in locks if l["resource"] == args[0]), None)
+    if cur and not force and cur["holder"] != holder:
+        print(f'{args[0]} is held by {cur["holder"]}; pass --force to release anyway', file=sys.stderr)
+        sys.exit(1)
     locks = [l for l in locks if l["resource"] != args[0]]
     save()
     print(f"released {args[0]}")

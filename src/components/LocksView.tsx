@@ -30,6 +30,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export function LocksView() {
   const [items, setItems] = useState<ResourceStatus[]>([]);
   const [error, setError] = useState("");
+  const [forceable, setForceable] = useState<string | null>(null);
   const [holder, setHolder] = useState(() => localStorage.getItem("desk-lock-holder") ?? "");
   const [note, setNote] = useState("");
   const [extra, setExtra] = useState("");
@@ -62,11 +63,14 @@ export function LocksView() {
     }
     refresh();
   };
-  const release = async (resource: string) => {
+  const release = async (resource: string, force = false) => {
     try {
-      await call("lock_release", { resource });
+      await call("lock_release", { resource, holder: holder.trim() || null, force });
+      setError("");
+      setForceable(null);
     } catch (e) {
       setError(String(e));
+      setForceable(resource);
     }
     refresh();
   };
@@ -127,7 +131,13 @@ export function LocksView() {
                 <button className="btn" onClick={() => release(r.resource)}>
                   Release
                 </button>
-              ) : (
+              ) : null}
+              {r.lock && forceable === r.resource && (
+                <button className="btn" onClick={() => release(r.resource, true)}>
+                  Force release
+                </button>
+              )}
+              {r.lock ? null : (
                 <button className="btn primary" onClick={() => claim(r.resource)}>
                   Claim
                 </button>
