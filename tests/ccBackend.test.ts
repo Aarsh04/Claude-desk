@@ -85,3 +85,37 @@ describe("createCcParser", () => {
     expect(texts.at(-1)).toBe("Let me look.\n\nDone.");
   });
 });
+
+describe("planCcTurn MCP", () => {
+  const base = { system: "S", model: "m", effort: "low" as const, webSearch: false, history: [m("user", "hi")], projectFiles: [] };
+  it("adds no MCP config when no servers are enabled", () => {
+    const p = planCcTurn(base);
+    expect(p.args).not.toContain("--mcp-config");
+    expect(p.args).toContain("--strict-mcp-config");
+    expect(p.files.some((f) => f.name === "__mcp.json")).toBe(false);
+  });
+  it("writes stdio and http servers to __mcp.json and allows their tools", () => {
+    const p = planCcTurn({
+      ...base,
+      webSearch: true,
+      mcp: [
+        { id: "1", name: "mobile mcp", url: "", transport: "stdio", command: "npx", args: ["-y", "@mobilenext/mobile-mcp@latest"], env: { A: "1" } },
+        { id: "2", name: "context7", url: "https://mcp.context7.com/mcp", token: "k", tokenHeader: "CONTEXT7_API_KEY" },
+        { id: "3", name: "gh", url: "https://x/mcp", token: "t" },
+        { id: "4", name: "broken", url: "", transport: "stdio", command: " " },
+      ],
+    });
+    const i = p.args.indexOf("--mcp-config");
+    expect(p.args[i + 1]).toBe("{{ATTACH_DIR}}/__mcp.json");
+    expect(p.args).toContain("--strict-mcp-config");
+    expect(p.args[p.args.indexOf("--allowedTools") + 1]).toBe("WebSearch,WebFetch,mcp__mobile_mcp,mcp__context7,mcp__gh");
+    const cfg = JSON.parse(atob(p.files.find((f) => f.name === "__mcp.json")!.data));
+    expect(cfg).toEqual({
+      mcpServers: {
+        mobile_mcp: { type: "stdio", command: "npx", args: ["-y", "@mobilenext/mobile-mcp@latest"], env: { A: "1" } },
+        context7: { type: "http", url: "https://mcp.context7.com/mcp", headers: { CONTEXT7_API_KEY: "k" } },
+        gh: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer t" } },
+      },
+    });
+  });
+});

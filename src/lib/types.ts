@@ -147,4 +147,11 @@ export interface McpServer {
   url: string;
   /** OAuth bearer token, if the server needs one. */
   token?: string;
+  /** Send `token` under this header instead of `Authorization: Bearer` (Claude Code backend only). */
+  tokenHeader?: string;
+  /** "http" (default): remote URL server. "stdio": local command, Claude Code backend only. */
+  transport?: "http" | "stdio";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
 }

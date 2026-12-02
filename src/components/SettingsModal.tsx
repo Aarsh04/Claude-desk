@@ -8,7 +8,7 @@ import { convertClaudeExport, readClaudeExport } from "../lib/claudeImport";
 import { EFFORTS, MODELS } from "../lib/models";
 import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
-import type { Effort } from "../lib/types";
+import type { Effort, McpServer } from "../lib/types";
 import { Modal, useConfirm } from "./ui";
 
 export function SettingsModal() {
@@ -316,48 +316,181 @@ function DataTab() {
   );
 }
 
+type McpDraft = { name: string; transport: "http" | "stdio"; url: string; token: string; tokenHeader: string; cmd: string; env: string };
+const EMPTY_DRAFT: McpDraft = { name: "", transport: "http", url: "", token: "", tokenHeader: "", cmd: "", env: "" };
+
+/** "npx -y pkg" -> ["npx", "-y", "pkg"] (whitespace split; no quoting). */
+const splitCmd = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+const envToText = (env?: Record<string, string>) => Object.entries(env ?? {}).map(([k, v]) => `${k}=${v}`).join(" ");
+const textToEnv = (s: string) => {
+  const out: Record<string, string> = {};
+  for (const p of s.trim().split(/\s+/).filter(Boolean)) {
+    const i = p.indexOf("=");
+    if (i > 0) out[p.slice(0, i)] = p.slice(i + 1);
+  }
+  return Object.keys(out).length ? out : undefined;
+};
+
+const MCP_PRESETS: { label: string; hint: string; draft: McpDraft }[] = [
+  {
+    label: "Context7 (remote)",
+    hint: "Up-to-date library docs. API key optional (higher rate limits), sent as the CONTEXT7_API_KEY header.",
+    draft: { ...EMPTY_DRAFT, name: "context7", url: "https://mcp.context7.com/mcp", tokenHeader: "CONTEXT7_API_KEY" },
+  },
+  {
+    label: "Context7 (local)",
+    hint: "Same docs server run locally with npx. Claude Code backend only; needs Node.js.",
+    draft: { ...EMPTY_DRAFT, name: "context7", transport: "stdio", cmd: "npx -y @upstash/context7-mcp" },
+  },
+  {
+    label: "mobile-mcp",
+    hint: "Drive Android emulators and devices (needs adb / Android SDK on PATH). Claude Code backend only; needs Node.js.",
+    draft: { ...EMPTY_DRAFT, name: "mobile", transport: "stdio", cmd: "npx -y @mobilenext/mobile-mcp@latest" },
+  },
+];
+
+const KOTLIN_LSP_BREW = "brew install JetBrains/utils/kotlin-lsp";
+
 function ConnectorsTab() {
   const servers = useSettings((s) => s.mcpServers);
   const update = useSettings((s) => s.update);
-  const [draft, setDraft] = useState({ name: "", url: "", token: "" });
+  const [draft, setDraft] = useState<McpDraft>(EMPTY_DRAFT);
+  const [hint, setHint] = useState("");
+  const [copied, setCopied] = useState(false);
   const confirm = useConfirm();
+  const stdio = draft.transport === "stdio";
+  const valid = !!draft.name.trim() && (stdio ? splitCmd(draft.cmd).length > 0 : /^https:\/\//.test(draft.url.trim()));
+  const patch = (id: string, p: Partial<McpServer>) => update({ mcpServers: servers.map((x) => (x.id === id ? { ...x, ...p } : x)) });
   const add = () => {
-    if (!draft.name.trim() || !/^https:\/\//.test(draft.url.trim())) return;
-    update({ mcpServers: [...servers, { id: uid(), name: draft.name.trim(), url: draft.url.trim(), token: draft.token.trim() || undefined }] });
-    setDraft({ name: "", url: "", token: "" });
+    if (!valid) return;
+    const base = { id: uid(), name: draft.name.trim() };
+    const [command, ...args] = splitCmd(draft.cmd);
+    const server: McpServer = stdio
+      ? { ...base, url: "", transport: "stdio", command, args, env: textToEnv(draft.env) }
+      : { ...base, url: draft.url.trim(), token: draft.token.trim() || undefined, tokenHeader: draft.tokenHeader.trim() || undefined };
+    update({ mcpServers: [...servers, server] });
+    setDraft(EMPTY_DRAFT);
+    setHint("");
+  };
+  const copyBrew = () => {
+    void navigator.clipboard?.writeText(KOTLIN_LSP_BREW).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
   };
   return (
     <div className="form">
       <p className="muted small">
-        Remote MCP servers Claude can call during a chat, through the API's MCP connector. Turn them on per chat with the 🔌 Tools button,
-        or per project for new chats. Servers must be reachable over HTTPS from Anthropic's side. Tokens are stored on this computer.
+        MCP servers Claude can call during a chat. Turn them on per chat with the 🔌 Tools button, or per project for new chats. Remote (https)
+        servers work with both backends; with the API backend they must be reachable from Anthropic's side. Local (command) servers run on
+        this computer and only work with the Claude Code backend. Tokens are stored on this computer.
       </p>
-      {servers.map((m) => (
-        <div key={m.id} className="mcp-row">
-          <input className="text-input" value={m.name} onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, name: e.target.value } : x)) })} />
-          <input className="text-input" value={m.url} onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, url: e.target.value } : x)) })} />
+      {servers.map((m) =>
+        m.transport === "stdio" ? (
+          <div key={m.id} className="mcp-row">
+            <input className="text-input" value={m.name} onChange={(e) => patch(m.id, { name: e.target.value })} />
+            <input
+              className="text-input"
+              title="Local command (Claude Code backend only)"
+              defaultValue={[m.command, ...(m.args ?? [])].join(" ")}
+              onBlur={(e) => {
+                const [command, ...args] = splitCmd(e.target.value);
+                patch(m.id, { command: command ?? "", args });
+              }}
+            />
+            <input
+              className="text-input"
+              placeholder="ENV=value (optional)"
+              defaultValue={envToText(m.env)}
+              onBlur={(e) => patch(m.id, { env: textToEnv(e.target.value) })}
+            />
+            <button
+              className={`btn small ${confirm.armed === m.id ? "danger" : ""}`}
+              onClick={() => confirm.ask(m.id, () => update({ mcpServers: servers.filter((x) => x.id !== m.id) }))}
+            >
+              {confirm.armed === m.id ? "Sure?" : "Remove"}
+            </button>
+          </div>
+        ) : (
+          <div key={m.id} className="mcp-row">
+            <input className="text-input" value={m.name} onChange={(e) => patch(m.id, { name: e.target.value })} />
+            <input className="text-input" value={m.url} onChange={(e) => patch(m.id, { url: e.target.value })} />
+            <input
+              className="text-input"
+              type="password"
+              placeholder={m.tokenHeader ? `${m.tokenHeader} (optional)` : "Bearer token (optional)"}
+              value={m.token ?? ""}
+              onChange={(e) => patch(m.id, { token: e.target.value || undefined })}
+            />
+            <button
+              className={`btn small ${confirm.armed === m.id ? "danger" : ""}`}
+              onClick={() => confirm.ask(m.id, () => update({ mcpServers: servers.filter((x) => x.id !== m.id) }))}
+            >
+              {confirm.armed === m.id ? "Sure?" : "Remove"}
+            </button>
+          </div>
+        ),
+      )}
+      <div className="checks-inline" style={{ alignItems: "center", margin: "10px 0 2px" }}>
+        <span className="muted small">Add preset:</span>
+        {MCP_PRESETS.map((p) => (
+          <button
+            key={p.label}
+            className="btn small"
+            title={p.hint}
+            onClick={() => {
+              setDraft(p.draft);
+              setHint(p.hint);
+            }}
+          >
+            {p.label}
+          </button>
+        ))}
+        <label className="checks-inline small">
+          <input
+            type="checkbox"
+            checked={stdio}
+            onChange={(e) => setDraft({ ...draft, transport: e.target.checked ? "stdio" : "http" })}
+          />
+          Local command
+        </label>
+      </div>
+      {hint && <p className="muted small" style={{ margin: "2px 0" }}>{hint} Review, then press Add.</p>}
+      <div className="mcp-row">
+        <input className="text-input" placeholder="Name, e.g. github" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        {stdio ? (
+          <input className="text-input" placeholder="npx -y some-mcp-server" value={draft.cmd} onChange={(e) => setDraft({ ...draft, cmd: e.target.value })} />
+        ) : (
+          <input className="text-input" placeholder="https://…/mcp" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
+        )}
+        {stdio ? (
+          <input className="text-input" placeholder="ENV=value (optional)" value={draft.env} onChange={(e) => setDraft({ ...draft, env: e.target.value })} />
+        ) : (
           <input
             className="text-input"
             type="password"
-            placeholder="Bearer token (optional)"
-            value={m.token ?? ""}
-            onChange={(e) => update({ mcpServers: servers.map((x) => (x.id === m.id ? { ...x, token: e.target.value || undefined } : x)) })}
+            placeholder={draft.tokenHeader ? `${draft.tokenHeader} (optional)` : "Bearer token (optional)"}
+            value={draft.token}
+            onChange={(e) => setDraft({ ...draft, token: e.target.value })}
           />
-          <button
-            className={`btn small ${confirm.armed === m.id ? "danger" : ""}`}
-            onClick={() => confirm.ask(m.id, () => update({ mcpServers: servers.filter((x) => x.id !== m.id) }))}
-          >
-            {confirm.armed === m.id ? "Sure?" : "Remove"}
-          </button>
-        </div>
-      ))}
-      <div className="mcp-row">
-        <input className="text-input" placeholder="Name, e.g. github" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-        <input className="text-input" placeholder="https://…/mcp" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
-        <input className="text-input" type="password" placeholder="Bearer token (optional)" value={draft.token} onChange={(e) => setDraft({ ...draft, token: e.target.value })} />
-        <button className="btn primary small" onClick={add} disabled={!draft.name.trim() || !/^https:\/\//.test(draft.url.trim())}>
+        )}
+        <button className="btn primary small" onClick={add} disabled={!valid}>
           Add
         </button>
+      </div>
+      <div className="approval" style={{ borderColor: "var(--border)" }}>
+        <div className="approval-head">
+          <strong className="small">Kotlin LSP (not an MCP server)</strong>
+          <button className="btn small" onClick={copyBrew}>
+            {copied ? "Copied" : "Copy brew command"}
+          </button>
+        </div>
+        <p className="muted small" style={{ padding: "8px 12px", margin: 0 }}>
+          Claude Code gets language-server code intelligence through plugins, not MCP. Install JetBrains' kotlin-lsp
+          (github.com/Kotlin/kotlin-lsp) with <code>{KOTLIN_LSP_BREW}</code>, then in Claude Code run <code>/plugin</code> and enable the
+          Kotlin LSP plugin. There is no MCP bridge preset here because we don't know of a maintained one. The exact plugin name may differ;
+          check the <code>/plugin</code> marketplace list.
+        </p>
       </div>
     </div>
   );

@@ -77,7 +77,7 @@ async function runTurn(chatId: string) {
     };
     const result: StreamResult & Partial<CcResult> = usingClaudeCode()
       ? await ccStreamReply({
-          plan: planCcTurn({ system: system[0].text, history, projectFiles: files, model: chat.model, effort: chat.effort, webSearch: chat.webSearch, folder }),
+          plan: planCcTurn({ system: system[0].text, history, projectFiles: files, model: chat.model, effort: chat.effort, webSearch: chat.webSearch, folder, mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)) }),
           customPath: settings.claudePath,
           ...callbacks,
         })
@@ -86,7 +86,7 @@ async function runTurn(chatId: string) {
           model: chat.model,
           effort: chat.effort,
           webSearch: chat.webSearch,
-          mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
+          mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id) && m.transport !== "stdio"),
           local: chat.folder && isTauri()
           ? {
               tools: localTools(!!chat.allowEdits),

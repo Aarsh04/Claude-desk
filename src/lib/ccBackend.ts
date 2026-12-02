@@ -1,4 +1,4 @@
-import type { Effort, FileChange, Message, MessageAttachment, ProjectFile, Usage } from "./types";
+import type { Effort, FileChange, McpServer, Message, MessageAttachment, ProjectFile, Usage } from "./types";
 import type { StreamResult } from "./claude";
 
 /**
@@ -16,6 +16,29 @@ export interface CcTurnInput {
   effort: Effort;
   webSearch: boolean;
   folder?: { path: string; allowEdits: boolean };
+  /** Enabled MCP servers; written to an --mcp-config file for this turn. */
+  mcp?: McpServer[];
+}
+
+const mcpKey = (name: string) => name.trim().replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64) || "server";
+
+/** Claude Code `--mcp-config` JSON for the given servers. Pure. */
+export function ccMcpConfig(servers: McpServer[]): { mcpServers: Record<string, unknown> } {
+  const out: Record<string, unknown> = {};
+  for (const m of servers) {
+    let k = mcpKey(m.name);
+    while (k in out) k = `${k}_`;
+    if (m.transport === "stdio") {
+      if (!m.command?.trim()) continue;
+      out[k] = { type: "stdio", command: m.command.trim(), args: m.args ?? [], ...(m.env && Object.keys(m.env).length ? { env: m.env } : {}) };
+    } else {
+      if (!m.url?.trim()) continue;
+      const headers: Record<string, string> = {};
+      if (m.token) headers[m.tokenHeader?.trim() || "Authorization"] = m.tokenHeader?.trim() ? m.token : `Bearer ${m.token}`;
+      out[k] = { type: "http", url: m.url.trim(), ...(Object.keys(headers).length ? { headers } : {}) };
+    }
+  }
+  return { mcpServers: out };
 }
 
 export interface CcPlan {
@@ -44,7 +67,7 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
   const binaryNames: string[] = [];
   const addBinary = (name: string, data?: string) => {
     let n = name.replace(/[\\/:*?"<>|]/g, "_");
-    while (files.some((f) => f.name === n) || n === "__system.md") n = `_${n}`;
+    while (files.some((f) => f.name === n) || n === "__system.md" || n === "__mcp.json") n = `_${n}`;
     files.push({ name: n, data: data ?? "" });
     binaryNames.push(n);
   };
@@ -115,7 +138,15 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
     "--system-prompt-file",
     "{{ATTACH_DIR}}/__system.md",
   ];
-  if (t.webSearch) args.push("--allowedTools", "WebSearch,WebFetch");
+  const allowed: string[] = t.webSearch ? ["WebSearch", "WebFetch"] : [];
+  const mcp = ccMcpConfig(t.mcp ?? []);
+  const mcpNames = Object.keys(mcp.mcpServers);
+  if (mcpNames.length) {
+    files.push({ name: "__mcp.json", data: utf8ToBase64(JSON.stringify(mcp, null, 2)) });
+    args.push("--mcp-config", "{{ATTACH_DIR}}/__mcp.json");
+    allowed.push(...mcpNames.map((n) => `mcp__${n}`));
+  }
+  if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (t.folder?.allowEdits) args.push("--permission-mode", "acceptEdits");
   args.push("--tools", [...tools].join(","));
   return { args, prompt: lines.join("\n"), cwd: t.folder?.path, files };
