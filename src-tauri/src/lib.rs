@@ -10,6 +10,11 @@ fn write_text_file(path: String, content: String) -> Result<(), String> {
     fs::write(&path, content).map_err(|e| format!("Could not write {path}: {e}"))
 }
 
+#[tauri::command]
+fn delete_file(path: String) -> Result<(), String> {
+    fs::remove_file(&path).map_err(|e| format!("Could not delete {path}: {e}"))
+}
+
 const KEYRING_SERVICE: &str = "dev.aarsh.claudedesk";
 const KEYRING_USER: &str = "anthropic-api-key";
 
@@ -49,6 +54,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             write_text_file,
+            delete_file,
             get_api_key,
             set_api_key,
             fs_tools::fs_list,

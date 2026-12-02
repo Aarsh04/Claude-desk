@@ -10,7 +10,7 @@ import { isTauri, toolCalls } from "../lib/claude";
 import { pickFolder, folderName } from "../lib/folders";
 import { hunks, lineDiff } from "../lib/diff";
 import type { PendingEdit } from "../lib/store";
-import type { Chat, Effort, Message } from "../lib/types";
+import type { Chat, Effort, FileChange, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
 import { InlineInput, useMenu } from "./ui";
@@ -412,6 +412,7 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
           ))}
         </div>
       )}
+      {m.role === "assistant" && m.fileChanges?.length ? <ChangeReview m={m} /> : null}
       {showThinking && m.thinking && (
         <details className="thinking">
           <summary>Thought process</summary>
@@ -518,6 +519,63 @@ function MessageView({ m, chat, busy, showThinking }: { m: Message; chat: Chat; 
       )}
       {menu.node}
     </div>
+  );
+}
+
+function ChangeDiff({ before, after }: { before: string; after: string }) {
+  const diff = useMemo(() => hunks(lineDiff(before, after)), [before, after]);
+  return (
+    <pre className="diff">
+      {diff.slice(0, 400).map((l, i) => (
+        <div key={i} className={`dl ${l.op === "+" ? "add" : l.op === "-" ? "del" : l.op === "…" ? "gap" : ""}`}>
+          {l.op === "…" ? `  ⋯ ${l.text}` : `${l.op} ${l.text}`}
+        </div>
+      ))}
+      {diff.length > 400 && <div className="dl gap">  ⋯ {diff.length - 400} more lines</div>}
+    </pre>
+  );
+}
+
+/** Claude Code edits land straight away; this lets you read each diff and put a file back. */
+function ChangeReview({ m }: { m: Message }) {
+  const changes = m.fileChanges ?? [];
+  const [reverted, setReverted] = useState<Record<string, boolean>>({});
+  const notify = useUI((s) => s.notify);
+  const revert = async (c: FileChange) => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (c.before === null) await invoke("delete_file", { path: c.path });
+      else await invoke("write_text_file", { path: c.path, content: c.before });
+      setReverted((r) => ({ ...r, [c.path]: true }));
+      notify(c.before === null ? `Deleted ${c.path}` : `Reverted ${c.path}`);
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+  return (
+    <details className="change-review">
+      <summary>
+        Changed {changes.length} file{changes.length === 1 ? "" : "s"}: review diffs
+      </summary>
+      {changes.map((c) => (
+        <div key={c.path} className="approval">
+          <div className="approval-head">
+            <strong className="truncate" title={c.path}>
+              {c.before === null ? "Created" : "Edited"} {c.path.split(/[\\/]/).slice(-3).join("/")}
+            </strong>
+            <span className="grow" />
+            {reverted[c.path] ? (
+              <span className="muted small">{c.before === null ? "Deleted" : "Reverted"}</span>
+            ) : (
+              <button className="btn" title="Put the file back the way it was before this turn" onClick={() => revert(c)}>
+                {c.before === null ? "Delete file" : "Revert"}
+              </button>
+            )}
+          </div>
+          <ChangeDiff before={c.before ?? ""} after={c.after} />
+        </div>
+      ))}
+    </details>
   );
 }
 

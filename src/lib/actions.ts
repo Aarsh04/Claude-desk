@@ -117,6 +117,7 @@ async function runTurn(chatId: string) {
       exchange: result.exchange.length > 1 ? result.exchange : undefined,
       thinking: result.thinking || undefined,
       toolLog: result.toolLog?.length ? result.toolLog : undefined,
+      fileChanges: result.fileChanges?.length ? result.fileChanges : undefined,
       equivalentCostUsd: result.equivalentCostUsd,
       model: result.model || chat.model,
       usage: result.usage,

@@ -1,4 +1,4 @@
-import type { Effort, Message, MessageAttachment, ProjectFile, Usage } from "./types";
+import type { Effort, FileChange, Message, MessageAttachment, ProjectFile, Usage } from "./types";
 import type { StreamResult } from "./claude";
 
 /**
@@ -133,6 +133,8 @@ export interface CcStreamOptions {
 export interface CcResult extends StreamResult {
   sessionId: string;
   toolLog: string[];
+  /** Files changed by Edit/Write during the turn (first "before", latest "after"). */
+  fileChanges: FileChange[];
   /** What the turn would have cost on the API; not billed on a plan. */
   equivalentCostUsd: number;
 }
@@ -160,12 +162,27 @@ export function describeCcTool(name: string, input: Record<string, unknown>): st
   }
 }
 
+const MAX_REVIEW_BYTES = 400_000;
+
+/** Turn Claude Code's Edit/Write tool_use_result into a before/after pair. Exported for tests. */
+export function fileChangeOf(r: Ev | undefined): FileChange | null {
+  if (!r || typeof r !== "object" || typeof r.filePath !== "string") return null;
+  const before: string | null = typeof r.originalFile === "string" ? r.originalFile : null;
+  let after: string | null = null;
+  if (typeof r.content === "string" && (r.type === "create" || r.type === "update")) after = r.content;
+  else if (typeof r.oldString === "string" && typeof r.newString === "string" && before !== null)
+    after = r.replaceAll ? before.split(r.oldString).join(r.newString) : before.replace(r.oldString, () => r.newString);
+  if (after === null || after.length + (before?.length ?? 0) > MAX_REVIEW_BYTES) return null;
+  return { path: r.filePath, before, after };
+}
+
 /** Fold one stream-json line into the turn state. Exported for tests. */
 export function createCcParser(cb: Pick<CcStreamOptions, "onText" | "onThinking" | "onStatus">) {
   const st = {
     text: "",
     thinking: "",
     toolLog: [] as string[],
+    fileChanges: [] as FileChange[],
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as Usage,
     model: "",
     stopReason: null as string | null,
@@ -225,6 +242,12 @@ export function createCcParser(cb: Pick<CcStreamOptions, "onText" | "onThinking"
         }
       }
     } else if (ev.type === "user") {
+      const change = fileChangeOf(ev.tool_use_result);
+      if (change) {
+        const prev = st.fileChanges.find((c) => c.path === change.path);
+        if (prev) prev.after = change.after;
+        else st.fileChanges.push(change);
+      }
       for (const b of (ev.message?.content ?? []) as Ev[]) {
         if (b.type === "web_search_tool_result" && Array.isArray(b.content))
           for (const r of b.content as Ev[]) if (r.url && !st.sources.some((s) => s.url === r.url)) st.sources.push({ url: r.url, title: r.title ?? r.url });
@@ -280,6 +303,7 @@ export async function ccStreamReply(o: CcStreamOptions): Promise<CcResult> {
     model: st.model,
     sources: st.sources,
     toolLog: st.toolLog,
+    fileChanges: st.fileChanges,
     sessionId: String(r.session_id ?? st.sessionId),
   };
 }

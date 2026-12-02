@@ -108,6 +108,8 @@ export interface Message {
   exchange?: Anthropic.Beta.BetaMessageParam[];
   /** Tool activity of a Claude Code turn, for display. */
   toolLog?: string[];
+  /** Files a Claude Code turn changed in the linked folder, for review and revert. */
+  fileChanges?: FileChange[];
   /** Claude Code turns: what it would have cost on the API (not billed on a plan). */
   equivalentCostUsd?: number;
   /** Summarized thinking, for display only. */
@@ -120,6 +122,13 @@ export interface Message {
   /** Web sources cited by the web search tool. */
   sources?: { url: string; title: string }[];
   createdAt: number;
+}
+
+export interface FileChange {
+  path: string;
+  /** Content before the turn; null when the turn created the file. */
+  before: string | null;
+  after: string;
 }
 
 export interface PromptSnippet {
