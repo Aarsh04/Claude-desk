@@ -98,6 +98,7 @@ pub fn run() {
             cc_sessions::cc_sessions,
             cc_sessions::cc_transcript,
             cc_sessions::cc_open_terminal,
+            cc_sessions::cc_terminal,
             cc_run::cc_detect,
             cc_run::cc_run,
             cc_run::cc_cancel,

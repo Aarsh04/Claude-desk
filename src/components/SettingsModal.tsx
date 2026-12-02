@@ -101,6 +101,16 @@ export function SettingsModal() {
               <div className="muted small">
                 {ccStatus ?? "Install from claude.com/claude-code and run `claude` once in a terminal to sign in."}
               </div>
+              <div className="checks">
+                <label>
+                  <input type="checkbox" checked={s.ccSaveSessions} onChange={(e) => s.update({ ccSaveSessions: e.target.checked })} /> Save chats as
+                  Claude Code sessions (they show up in Claude Code and <code>claude --resume</code> continues them)
+                </label>
+                <label>
+                  <input type="checkbox" checked={s.ccAllowApiKeyEnv} onChange={(e) => s.update({ ccAllowApiKeyEnv: e.target.checked })} /> Let Claude
+                  Code use an <code>ANTHROPIC_API_KEY</code> from the environment. Off keeps chats on your Claude plan; on bills that key.
+                </label>
+              </div>
             </>
           )}
 

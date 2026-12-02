@@ -47,7 +47,11 @@ function notifyBlocked(list: CcSession[]) {
 async function poll() {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const list = await invoke<CcSession[]>("cc_sessions", { days: 1, limit: 200 });
+    const all = await invoke<CcSession[]>("cc_sessions", { days: 1, limit: 200 });
+    // Chats in this app are saved as Claude Code sessions too; they belong in the chat list, not the inbox.
+    const { db } = await import("./db");
+    const mine = new Set((await db.chats.toArray()).map((c) => c.cc?.sessionId).filter(Boolean));
+    const list = all.filter((s) => !mine.has(s.id) && !/[\\/]\.claude-desk[\\/]chats[\\/]/.test(s.cwd));
     const now = Date.now();
     // Skip the first poll so app start doesn't fire a burst of notifications for old blocks.
     if (blocked) notifyBlocked(newlyBlocked(blocked, list, now));

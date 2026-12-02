@@ -119,3 +119,32 @@ describe("planCcTurn MCP", () => {
     });
   });
 });
+
+describe("saved Claude Code sessions", () => {
+  const msg = (id: string, role: "user" | "assistant", text: string) => ({ id, chatId: "c1", role, text, createdAt: 0 });
+  const base = { system: "s", projectFiles: [], model: "claude-opus-5-5", effort: "high" as const, webSearch: false };
+  const h = [msg("1", "user", "hi"), msg("2", "assistant", "hello"), msg("3", "user", "next")];
+
+  it("starts a saved session with the full transcript on the first turn", () => {
+    const p = planCcTurn({ ...base, history: h, persist: { chatId: "c1" } });
+    expect(p.args).not.toContain("--no-session-persistence");
+    expect(p.args).not.toContain("--resume");
+    expect(p.cwd).toBe("~/.claude-desk/chats/c1");
+    expect(p.prompt).toContain("<conversation_so_far>");
+  });
+  it("resumes with only the new message when the session is in sync", () => {
+    const p = planCcTurn({ ...base, history: h, persist: { chatId: "c1", resume: { sessionId: "S", synced: 2, cwd: "~/.claude-desk/chats/c1" } } });
+    expect(p.args.join(" ")).toContain("--resume S");
+    expect(p.prompt).not.toContain("<conversation_so_far>");
+    expect(p.prompt.startsWith("next")).toBe(true);
+    expect(p.resumed).toBe(true);
+  });
+  it("starts over after an edit or regenerate changed the history", () => {
+    const p = planCcTurn({ ...base, history: h, persist: { chatId: "c1", resume: { sessionId: "S", synced: 4, cwd: "~/.claude-desk/chats/c1" } } });
+    expect(p.args).not.toContain("--resume");
+    expect(p.prompt).toContain("<conversation_so_far>");
+  });
+  it("keeps one-off calls out of the session list", () => {
+    expect(planCcTurn({ ...base, history: h }).args).toContain("--no-session-persistence");
+  });
+});

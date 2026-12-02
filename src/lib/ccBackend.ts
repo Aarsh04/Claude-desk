@@ -1,5 +1,6 @@
 import type { Effort, FileChange, McpServer, Message, MessageAttachment, ProjectFile, Usage } from "./types";
 import type { StreamResult } from "./claude";
+import { useSettings } from "./settings";
 
 /**
  * Chat backend that drives the local Claude Code CLI (`claude -p`), which is signed in
@@ -18,7 +19,23 @@ export interface CcTurnInput {
   folder?: { path: string; allowEdits: boolean };
   /** Enabled MCP servers; written to an --mcp-config file for this turn. */
   mcp?: McpServer[];
+  /**
+   * Save the turn as a real Claude Code session (so it shows in Claude Code and `claude --resume` works).
+   * When `resume` still matches the chat (same message count, same folder), only the new message is sent.
+   */
+  persist?: { chatId: string; resume?: CcLink };
 }
+
+/** The Claude Code session a chat is mirrored into. */
+export interface CcLink {
+  sessionId: string;
+  /** Messages in the chat that the session has already seen. */
+  synced: number;
+  cwd: string;
+}
+
+/** Working folder for a chat's Claude Code session when no folder is linked. */
+export const chatHome = (chatId: string) => `~/.claude-desk/chats/${chatId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
 const mcpKey = (name: string) => name.trim().replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64) || "server";
 
@@ -45,6 +62,8 @@ export interface CcPlan {
   args: string[];
   prompt: string;
   cwd?: string;
+  /** True when the turn continues the chat's saved Claude Code session. */
+  resumed?: boolean;
   files: { name: string; data: string }[];
 }
 
@@ -86,6 +105,10 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
   });
   const prior = t.history.slice(0, cut + 1);
   const pending = t.history.slice(cut + 1).filter((m) => m.role === "user");
+  const cwd = t.folder?.path ?? (t.persist ? chatHome(t.persist.chatId) : undefined);
+  const link = t.persist?.resume;
+  // Resume only when the session saw exactly the messages before this one (no edit, regenerate or error since).
+  const resumeId = link && link.synced === prior.length && link.cwd === cwd ? link.sessionId : undefined;
 
   const render = (m: Message) => {
     const parts: string[] = [];
@@ -101,7 +124,7 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
   };
 
   const lines: string[] = [];
-  const transcript = prior.filter((m) => m.role === "user" || m.text.trim());
+  const transcript = resumeId ? [] : prior.filter((m) => m.role === "user" || m.text.trim());
   if (transcript.length) {
     lines.push("<conversation_so_far>");
     for (const m of transcript) lines.push(m.role === "user" ? `<user>\n${render(m)}\n</user>` : `<assistant>\n${esc(m.text)}\n</assistant>`);
@@ -129,7 +152,7 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
     "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--no-session-persistence",
+    ...(t.persist ? (resumeId ? ["--resume", resumeId] : []) : ["--no-session-persistence"]),
     "--strict-mcp-config",
     "--model",
     t.model,
@@ -149,7 +172,7 @@ export function planCcTurn(t: CcTurnInput): CcPlan {
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (t.folder?.allowEdits) args.push("--permission-mode", "acceptEdits");
   args.push("--tools", [...tools].join(","));
-  return { args, prompt: lines.join("\n"), cwd: t.folder?.path, files };
+  return { args, prompt: lines.join("\n"), cwd, files, resumed: !!resumeId };
 }
 
 export interface CcStreamOptions {
@@ -308,7 +331,15 @@ export async function ccStreamReply(o: CcStreamOptions): Promise<CcResult> {
   o.signal?.addEventListener("abort", onAbort, { once: true });
   o.onStatus?.("Starting Claude Code…");
   await invoke("cc_run", {
-    opts: { runId, customPath: o.customPath || null, args: o.plan.args, cwd: o.plan.cwd ?? null, prompt: o.plan.prompt, files: o.plan.files },
+    opts: {
+      runId,
+      customPath: o.customPath || null,
+      args: o.plan.args,
+      cwd: o.plan.cwd ?? null,
+      prompt: o.plan.prompt,
+      files: o.plan.files,
+      allowApiKeyEnv: useSettings.getState().ccAllowApiKeyEnv,
+    },
     onEvent: channel,
   });
   await done;

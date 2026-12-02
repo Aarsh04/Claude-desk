@@ -5,6 +5,7 @@ import { useUI } from "../lib/store";
 import { classify, featureOf, folderOf, handoffSession, sessionTitle, type CcSession, type SessionState } from "../lib/sessions";
 import { describeError } from "../lib/claude";
 import { useSettings } from "../lib/settings";
+import { CloudSessionPanel } from "./CloudSessionPanel";
 
 const STATE_LABEL: Record<SessionState, string> = {
   working: "Working",
@@ -34,6 +35,7 @@ export function SessionsView() {
   const notify = useUI((s) => s.notify);
   const claudePath = useSettings((s) => s.claudePath);
   const [handoff, setHandoff] = useState<Record<string, string>>({});
+  const [cloud, setCloud] = useState(false);
 
   const doHandoff = async (s: CcSession, title: string) => {
     const set = (v: string) => setHandoff((h) => ({ ...h, [s.id]: v }));
@@ -124,6 +126,9 @@ export function SessionsView() {
           </div>
         </div>
         <div className="row-btns">
+          <button className="btn" onClick={() => setCloud((c) => !c)} title="Start a Claude Code session that runs in Anthropic's cloud">
+            ☁ New cloud session
+          </button>
           <input className="text-input" placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} />
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as "state")}>
             <option value="state">Group by state</option>
@@ -138,6 +143,7 @@ export function SessionsView() {
         </div>
       </header>
 
+      {cloud && <CloudSessionPanel onClose={() => setCloud(false)} />}
       {error && <div className="error-box">{error}</div>}
       {sessions === null && !error && <div className="empty-hint">Reading sessions…</div>}
       {sessions?.length === 0 && (

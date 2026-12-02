@@ -17,6 +17,10 @@ export interface Settings {
   backend: "claude-code" | "api";
   /** Optional explicit path to the `claude` CLI. */
   claudePath: string;
+  /** Save Claude Code-backed chats as real Claude Code sessions (resumable with `claude --resume`). */
+  ccSaveSessions: boolean;
+  /** Let Claude Code see ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN from the environment (bills the API instead of the plan). */
+  ccAllowApiKeyEnv: boolean;
 }
 
 const KEY = "claude-desk.settings";
@@ -33,6 +37,8 @@ const defaults: Settings = {
   mcpServers: [],
   backend: "claude-code",
   claudePath: "",
+  ccSaveSessions: true,
+  ccAllowApiKeyEnv: false,
 };
 
 function load(): Settings {

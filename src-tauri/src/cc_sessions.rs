@@ -388,22 +388,37 @@ pub fn cc_open_terminal(cwd: String, session_id: String, custom_path: Option<Str
     if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Bad session id".into());
     }
+    cc_terminal(cwd, vec!["--resume".into(), session_id], custom_path)
+}
+
+/// Open a terminal window in `cwd` running `claude <args…>` (each argument shell-quoted).
+#[tauri::command]
+pub fn cc_terminal(cwd: String, args: Vec<String>, custom_path: Option<String>) -> Result<(), String> {
+    let cwd = match cwd.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest).to_string_lossy().to_string(),
+        None => cwd,
+    };
     if !Path::new(&cwd).is_dir() {
         return Err(format!("Folder not found: {cwd}"));
     }
+    if args.iter().any(|a| a.chars().any(|c| c.is_control() && c != '\n')) {
+        return Err("Arguments can't contain control characters".into());
+    }
     let bin = custom_path.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "claude".into());
     let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let cmd = format!("cd {} && {} --resume {}", sq(&cwd), sq(&bin), session_id);
+    let quoted: Vec<String> = args.iter().map(|a| sq(a)).collect();
+    let cmd = format!("cd {} && {} {}", sq(&cwd), sq(&bin), quoted.join(" "));
     #[cfg(target_os = "macos")]
     {
-        let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
         let script = format!("tell application \"Terminal\"\n  activate\n  do script \"{esc}\"\nend tell");
         std::process::Command::new("osascript").arg("-e").arg(script).spawn().map_err(|e| e.to_string())?;
         return Ok(());
     }
     #[cfg(target_os = "windows")]
     {
-        let wcmd = format!("cd /d \"{}\" && \"{}\" --resume {}", cwd, bin.trim_matches('\''), session_id);
+        let wq: Vec<String> = args.iter().map(|a| format!("\"{}\"", a.replace('"', "\\\""))).collect();
+        let wcmd = format!("cd /d \"{}\" && \"{}\" {}", cwd, bin, wq.join(" "));
         std::process::Command::new("cmd").args(["/c", "start", "cmd", "/k", &wcmd]).spawn().map_err(|e| e.to_string())?;
         return Ok(());
     }

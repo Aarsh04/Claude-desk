@@ -102,6 +102,21 @@ pub struct RunOptions {
     prompt: String,
     #[serde(default)]
     files: Vec<AttachFile>,
+    /// Keep ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN from the environment. Off by default, so chats bill the Claude plan.
+    #[serde(default)]
+    allow_api_key_env: bool,
+}
+
+/// `~/…` → the home folder. Chat folders under ~/.claude-desk are created on demand.
+fn expand_cwd(c: &str) -> PathBuf {
+    let p = match c.strip_prefix("~/") {
+        Some(rest) => home().join(rest),
+        None => PathBuf::from(c),
+    };
+    if p.starts_with(home().join(".claude-desk")) {
+        let _ = std::fs::create_dir_all(&p);
+    }
+    p
 }
 
 /// Start `claude -p …` and stream its stdout lines to `on_event`. Ends with a `__exit` event.
@@ -126,7 +141,7 @@ pub fn cc_run(opts: RunOptions, on_event: Channel<String>) -> Result<(), String>
                 args.push("--add-dir".into());
                 args.push(scratch.to_string_lossy().to_string());
             }
-            PathBuf::from(c)
+            expand_cwd(c)
         }
         _ => scratch.clone(),
     };
@@ -135,6 +150,10 @@ pub fn cc_run(opts: RunOptions, on_event: Channel<String>) -> Result<(), String>
     let args: Vec<String> = args.into_iter().map(|a| a.replace("{{ATTACH_DIR}}", &dir)).collect();
 
     let mut cmd = Command::new(&bin);
+    if !opts.allow_api_key_env {
+        // With these set, Claude Code bills the API key instead of the signed-in Claude plan.
+        cmd.env_remove("ANTHROPIC_API_KEY").env_remove("ANTHROPIC_AUTH_TOKEN");
+    }
     cmd.args(&args)
         .current_dir(&cwd)
         .env("PATH", augmented_path())

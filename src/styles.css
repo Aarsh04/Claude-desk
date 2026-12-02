@@ -353,3 +353,7 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .sess-reply .grow { flex: 1; }
 .needs-card, .sess-card.clickable { cursor: pointer; }
 .needs-card:hover, .sess-card.clickable:hover { border-color: var(--accent); }
+
+/* Cloud sessions */
+.cloud-panel { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 0 0 14px; max-width: 860px; }
+.cloud-panel textarea { width: 100%; resize: vertical; }

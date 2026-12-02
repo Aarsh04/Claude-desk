@@ -3,7 +3,7 @@ import { chatMessages, db, uid } from "./db";
 import { useSettings } from "./settings";
 import { folderRunner, localTools } from "./localTools";
 import { isTauri, type StreamResult } from "./claude";
-import { ccComplete, ccStreamReply, planCcTurn, type CcResult } from "./ccBackend";
+import { ccComplete, ccStreamReply, planCcTurn, type CcPlan, type CcResult } from "./ccBackend";
 import { TITLE_MODEL } from "./models";
 
 /** True when chats should go through the local Claude Code CLI. */
@@ -75,6 +75,7 @@ async function runTurnInner(chatId: string) {
         chatInstructions: chat.chatInstructions,
         folder: chat.folder && isTauri() ? { path: chat.folder, allowEdits: !!chat.allowEdits } : undefined,
       });
+    let plan: CcPlan | undefined;
     const callbacks = {
       signal: abort.signal,
       onText: (t: string) => {
@@ -89,7 +90,17 @@ async function runTurnInner(chatId: string) {
     };
     const result: StreamResult & Partial<CcResult> = usingClaudeCode()
       ? await ccStreamReply({
-          plan: planCcTurn({ system: system[0].text, history, projectFiles: files, model: chat.model, effort: chat.effort, webSearch: chat.webSearch, folder, mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)) }),
+          plan: (plan = planCcTurn({
+            system: system[0].text,
+            history,
+            projectFiles: files,
+            model: chat.model,
+            effort: chat.effort,
+            webSearch: chat.webSearch,
+            folder,
+            mcp: settings.mcpServers.filter((m) => chat.mcpServers?.includes(m.id)),
+            persist: settings.ccSaveSessions ? { chatId, resume: chat.cc } : undefined,
+          })),
           customPath: settings.claudePath,
           ...callbacks,
         })
@@ -142,7 +153,13 @@ async function runTurnInner(chatId: string) {
     if (result.stopReason === "refusal" && !result.text) msg.error = "Claude declined this request.";
     if (result.stopReason === "max_tokens") msg.error = "Reply hit the length limit and was cut off.";
     await db.messages.add(msg);
-    await db.chats.update(chatId, { updatedAt: Date.now() });
+    await db.chats.update(chatId, {
+      updatedAt: Date.now(),
+      // The session now holds everything up to and including this reply.
+      ...(plan?.cwd !== undefined && result.sessionId && settings.ccSaveSessions && !msg.error
+        ? { cc: { sessionId: result.sessionId, synced: history.length + 1, cwd: plan.cwd } }
+        : {}),
+    });
 
     const isFirstReply = history.filter((m) => m.role === "assistant").length === 0;
     if (settings.autoTitle && isFirstReply && chat.title === "New chat") {

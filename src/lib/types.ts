@@ -70,6 +70,8 @@ export interface Chat {
   /** Extra per-chat instructions appended after the project instructions. */
   chatInstructions?: string;
   forkedFrom?: { chatId: string; messageId: string };
+  /** The Claude Code session this chat is saved into (Claude Code backend). */
+  cc?: { sessionId: string; synced: number; cwd: string };
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
