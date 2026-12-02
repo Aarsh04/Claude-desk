@@ -6,6 +6,7 @@ import { useUI } from "../lib/store";
 import type { Chat, Folder, Project } from "../lib/types";
 import { InlineInput, PROJECT_COLORS, useMenu, type MenuItem } from "./ui";
 import { NeedsBadge } from "./InboxView";
+import { MOD } from "../lib/platform";
 
 type Drag = { kind: "chat" | "folder"; id: string };
 const DRAG_MIME = "application/x-claude-desk";
@@ -268,15 +269,15 @@ export function Sidebar() {
           <span className="brand-mark" />
           Claude Desk
         </div>
-        <button className="icon-btn" title="Settings (Ctrl+,)" onClick={() => ui().set({ settingsOpen: true })}>
+        <button className="icon-btn" title={`Settings (${MOD}+,)`} onClick={() => ui().set({ settingsOpen: true })}>
           ⚙
         </button>
       </div>
       <div className="side-actions">
         <button className="btn primary grow" onClick={() => newChat(null)}>
-          + New chat <kbd>Ctrl N</kbd>
+          + New chat <kbd>{MOD} N</kbd>
         </button>
-        <button className="btn" title="Search everything (Ctrl+K)" onClick={() => ui().set({ paletteOpen: true })}>
+        <button className="btn" title={`Search everything (${MOD}+K)`} onClick={() => ui().set({ paletteOpen: true })}>
           ⌕
         </button>
       </div>
@@ -423,7 +424,7 @@ export function Sidebar() {
           ))}
           {visibleChats.length === 0 && folders.length === 0 && (
             <div className="empty-hint">
-              {showArchived ? "No archived chats." : "No chats yet. Start one with Ctrl+N. Drag chats onto folders or projects to organize."}
+              {showArchived ? "No archived chats." : `No chats yet. Start one with ${MOD}+N. Drag chats onto folders or projects to organize.`}
             </div>
           )}
           {/* Folders whose chats are all filtered out still show above; drop here to move to top level. */}

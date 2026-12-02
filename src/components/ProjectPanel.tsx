@@ -9,6 +9,7 @@ import { isTauri } from "../lib/claude";
 import { pickFolder } from "../lib/folders";
 import type { Project } from "../lib/types";
 import { PROJECT_COLORS, useConfirm } from "./ui";
+import { MOD } from "../lib/platform";
 
 /** Debounced text field bound to a project property. */
 function useProjectField(project: Project | undefined, key: "instructions" | "description") {
@@ -62,7 +63,7 @@ export function ProjectPanel({ projectId }: { projectId: string }) {
       <div className="panel-head">
         <span className="proj-dot big" style={{ background: project.color }} />
         <h2 className="truncate">{project.name}</h2>
-        <button className="icon-btn" onClick={() => useUI.getState().set({ projectPanel: false })} title="Hide panel (Ctrl+.)">
+        <button className="icon-btn" onClick={() => useUI.getState().set({ projectPanel: false })} title={`Hide panel (${MOD}+.)`}>
           ✕
         </button>
       </div>

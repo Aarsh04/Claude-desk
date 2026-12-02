@@ -5,6 +5,7 @@ import { formatBytes, readFile } from "../lib/files";
 import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
 import type { MessageAttachment } from "../lib/types";
+import { MOD } from "../lib/platform";
 
 interface Props {
   busy: boolean;
@@ -162,7 +163,7 @@ export function Composer({ busy, onSend, onStop, placeholder, autoFocus, draftKe
             e.target.value = "";
           }}
         />
-        <span className="muted small">{sendOnEnter ? "Enter to send, Shift+Enter for newline" : "Ctrl+Enter to send"}</span>
+        <span className="muted small">{sendOnEnter ? "Enter to send, Shift+Enter for newline" : `${MOD}+Enter to send`}</span>
         <span className="grow" />
         {busy && (
           <button className="btn danger" onClick={onStop}>

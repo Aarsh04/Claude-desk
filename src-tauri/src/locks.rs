@@ -222,8 +222,9 @@ pub fn locks_list() -> Vec<ResourceStatus> {
 }
 
 #[tauri::command]
-pub fn lock_claim(resource: String, holder: String, note: Option<String>, ttl_minutes: Option<u64>) -> Result<Lock, String> {
-    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+pub fn lock_claim(resource: String, holder: String, note: Option<String>, ttl_minutes: Option<u64>, cwd: Option<String>) -> Result<Lock, String> {
+    // The app's own working directory ("/" when launched from Finder) says nothing about who holds the lock.
+    let cwd = cwd.unwrap_or_default();
     claim_at(&default_path(), &resource, &holder, &cwd, note.as_deref().unwrap_or(""), ttl_minutes.unwrap_or(120), now_ms())
 }
 

@@ -325,7 +325,7 @@ pub struct CcTurn {
 #[tauri::command]
 pub fn cc_transcript(file: String) -> Result<Vec<CcTurn>, String> {
     let path = Path::new(&file);
-    let ok_dir = config_dirs().iter().any(|d| path.starts_with(d.join("projects")));
+    let ok_dir = config_dirs().iter().any(|d| path.starts_with(d));
     if !ok_dir || path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
         return Err("Not a Claude Code transcript".into());
     }

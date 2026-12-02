@@ -3,6 +3,7 @@ import { createChat, sendMessage } from "../lib/actions";
 import { db } from "../lib/db";
 import { useUI } from "../lib/store";
 import { Composer } from "./Composer";
+import { MOD } from "../lib/platform";
 
 /** Landing view for a project (or the Inbox): start a chat, see recent ones. */
 export function ProjectHome() {
@@ -64,8 +65,8 @@ export function ProjectHome() {
           </>
         )}
         <div className="shortcuts muted small">
-          <kbd>Ctrl K</kbd> search · <kbd>Ctrl N</kbd> new chat · <kbd>Ctrl \</kbd> sidebar · <kbd>Ctrl .</kbd> project panel ·{" "}
-          <kbd>Ctrl ,</kbd> settings
+          <kbd>{MOD} K</kbd> search · <kbd>{MOD} N</kbd> new chat · <kbd>{MOD} \</kbd> sidebar · <kbd>{MOD} .</kbd> project panel ·{" "}
+          <kbd>{MOD} ,</kbd> settings
         </div>
       </div>
     </div>

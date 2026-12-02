@@ -10,6 +10,7 @@ import { useSettings } from "../lib/settings";
 import { useUI } from "../lib/store";
 import type { Effort, McpServer } from "../lib/types";
 import { Modal, useConfirm } from "./ui";
+import { MOD } from "../lib/platform";
 
 export function SettingsModal() {
   const s = useSettings();
@@ -176,7 +177,7 @@ export function SettingsModal() {
               </label>
               <label>
                 <input type="checkbox" checked={s.sendOnEnter} onChange={(e) => s.update({ sendOnEnter: e.target.checked })} /> Enter sends
-                (otherwise Ctrl+Enter)
+                (otherwise {MOD}+Enter)
               </label>
             </div>
           </div>

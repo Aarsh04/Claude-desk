@@ -5,6 +5,7 @@ import { useSettings } from "../lib/settings";
 import { describeError } from "../lib/claude";
 import { folderOf } from "../lib/sessions";
 import { resumeCommand } from "../lib/needs";
+import { MOD } from "../lib/platform";
 
 interface CcTurn {
   role: "user" | "assistant";
@@ -149,7 +150,7 @@ export function SessionDetail({ id, file, cwd, title, from = "needs" }: { id: st
         <textarea
           className="text-input"
           rows={3}
-          placeholder="Reply to this session… (Cmd/Ctrl+Enter to send)"
+          placeholder={`Reply to this session… (${MOD}+Enter to send)`}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {

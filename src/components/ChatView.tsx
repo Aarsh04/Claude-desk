@@ -14,6 +14,7 @@ import type { Chat, Effort, FileChange, Message } from "../lib/types";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
 import { InlineInput, useMenu } from "./ui";
+import { MOD } from "../lib/platform";
 
 const CONTEXT_WINDOW = 1_000_000;
 /** Past this, suggest a hand-off: turns get slower and pricier. */
@@ -101,7 +102,7 @@ export function ChatView({ chat }: { chat: Chat }) {
       <header className="chat-head">
         <div className="chat-title-wrap">
           {project && (
-            <button className="crumb" onClick={() => ui().set({ projectPanel: !ui().projectPanel })} title="Toggle project panel (Ctrl+.)">
+            <button className="crumb" onClick={() => ui().set({ projectPanel: !ui().projectPanel })} title={`Toggle project panel (${MOD}+.)`}>
               <span className="proj-dot" style={{ background: project.color }} /> {project.name} /
             </button>
           )}
