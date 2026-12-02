@@ -46,7 +46,7 @@ export function UpdatePanel() {
 
       <div className="row-btns" style={{ marginTop: 6 }}>
         {!u.ready && (
-          <button className="btn primary" onClick={runUpdate} disabled={u.running || (!!st && st.behind === 0 && !u.error)}>
+          <button className="btn primary" onClick={() => runUpdate()} disabled={u.running || (!!st && st.behind === 0 && !u.error)}>
             {u.running ? "Updating…" : "Update"}
           </button>
         )}
@@ -77,5 +77,39 @@ export function UpdateButton({ onOpen }: { onOpen: () => void }) {
     <button className="btn small update-btn" onClick={u.ready ? installAndRelaunch : onOpen} title={u.running ? u.step : "Open Settings → Updates"}>
       ⬆ {label}
     </button>
+  );
+}
+
+/** Dev flow: always-visible bottom-left button. One press pulls, installs, builds, swaps the app and restarts. */
+export function DevUpdateBar() {
+  const u = useUpdates();
+  const [showLog, setShowLog] = useState(false);
+  if (!isTauri()) return null;
+  const behind = u.status?.behind ?? 0;
+  const last = u.log[u.log.length - 1];
+  return (
+    <div className="dev-update">
+      <button
+        className={`btn small dev-update-btn ${behind ? "has-update" : ""}`}
+        disabled={u.running}
+        onClick={() => (u.ready ? installAndRelaunch() : runUpdate({ restart: true }))}
+        title="git pull, npm install, build, then restart into the new build (works even with no new commits)"
+      >
+        {u.running ? "⟳ Updating…" : u.ready ? "⟳ Restart now" : `⟳ Update & restart${behind ? ` (${behind} new)` : ""}`}
+      </button>
+      {(u.running || u.error || u.log.length > 0) && (
+        <button className="link-btn small" onClick={() => setShowLog(!showLog)}>
+          {showLog ? "hide log" : "log"}
+        </button>
+      )}
+      {u.running && (
+        <div className="muted small truncate" title={last}>
+          {u.step}
+          {last ? `: ${last}` : ""}
+        </div>
+      )}
+      {u.error && !u.running && <div className="error-box small dev-update-err">{u.error.slice(-600)}</div>}
+      {showLog && <pre className="needs-input update-log">{u.log.slice(-80).join("\n")}</pre>}
+    </div>
   );
 }

@@ -376,3 +376,7 @@ textarea { border: 1px solid var(--border); background: var(--bg-elev); border-r
 .review-info { margin-top: 6px; }
 .update-btn { margin: 0 12px 8px; width: calc(100% - 24px); justify-content: center; background: rgba(34,197,94,0.15); border-color: rgba(34,197,94,0.4); }
 .update-log { max-height: 180px; font-size: 11px; }
+.dev-update { border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex-shrink: 0; }
+.dev-update > .muted, .dev-update > .error-box, .dev-update > pre { flex-basis: 100%; min-width: 0; }
+.dev-update-btn.has-update { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.45); }
+.dev-update-err { max-height: 120px; overflow: auto; white-space: pre-wrap; margin: 0; }

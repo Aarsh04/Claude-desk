@@ -43,9 +43,12 @@ export async function checkForUpdates(quiet = false) {
   }
 }
 
+let autoRestart = false;
+
 /** Pull, install and build, streaming progress into the store. */
-export async function runUpdate() {
+export async function runUpdate(opts: { restart?: boolean } = {}) {
   if (useUpdates.getState().running) return;
+  autoRestart = !!opts.restart;
   const { Channel } = await import("@tauri-apps/api/core");
   set({ running: true, step: "Starting…", log: [], error: null, ready: false });
   const ch = new Channel<string>();
@@ -61,6 +64,10 @@ export async function runUpdate() {
     if (ev.done) {
       set({ running: false, step: ev.ok ? "Build finished" : "Update failed", error: ev.ok ? null : (ev.error ?? "Update failed"), ready: !!ev.canInstall });
       if (ev.ok) set({ status: useUpdates.getState().status ? { ...useUpdates.getState().status!, behind: 0, commits: [] } : null });
+      if (ev.ok && ev.canInstall && autoRestart) {
+        set({ step: "Restarting…" });
+        void installAndRelaunch();
+      }
     }
   };
   try {
